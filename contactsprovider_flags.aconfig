@@ -44,15 +44,6 @@ flag {
     bug: "382359013"
 }
 flag {
-   name: "log_contact_save_invalid_account_error"
-   namespace: "contacts"
-   description: "Log the error of saving contacts to invalid account"
-   bug: "399412962"
-   metadata {
-       purpose: PURPOSE_BUGFIX
-   }
-}
-flag {
    name: "log_call_method"
    namespace: "contacts"
    description: "Log the call method"
