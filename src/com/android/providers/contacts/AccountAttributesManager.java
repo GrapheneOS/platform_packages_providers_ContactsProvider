@@ -107,8 +107,6 @@ public class AccountAttributesManager {
             // Initialize or update the account attributes, subjected to rate limit.
             // The update should be thread-safe: if multiple thread updates the account attributes,
             // the account attributes might be updated multiple times.
-            // TODO(b/430941895): Skip account attributes initialization/reevaluation if an app
-            //  override it before.
             // Synchronize to prevent the race condition
             synchronized (this) {
                 // Re-check the condition inside the synchronized block
