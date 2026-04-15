@@ -2164,6 +2164,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     protected void updateDirectoriesInBackground(boolean rescan) {
         mContactDirectoryManager.scanAllPackages(rescan);
+        resetDirectoryCache();
     }
 
     private void updateProviderStatus() {
