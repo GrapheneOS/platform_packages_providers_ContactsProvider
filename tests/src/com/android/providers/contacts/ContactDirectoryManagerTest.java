@@ -54,8 +54,6 @@ import android.util.Log;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.runner.AndroidJUnit4;
 
-import com.android.providers.contacts.flags.Flags;
-
 import com.google.android.collect.Lists;
 
 import org.junit.Before;
@@ -625,43 +623,6 @@ public class ContactDirectoryManagerTest extends BaseContactsProvider2Test {
     }
 
     @Test
-    @DisableFlags({Flags.FLAG_DIRECTORY_PROVIDER_QUERY_PERMISSION_CHECK})
-    public void testForwardingToDirectoryProvider_permissionCheckFlagOff_permissionsNotRequired()
-            throws Exception {
-        mPackageManager.setInstalledPackages(
-                Lists.newArrayList(createProviderPackage("test.package1", "authority1"),
-                        createPackage("test.packageX", "authorityX", false)));
-        mPackageManager.revokeRuntimePermission("test.package1",
-                Manifest.permission.WRITE_CONTACTS);
-        mPackageManager.revokeRuntimePermission("test.package1", Manifest.permission.READ_CALL_LOG);
-
-        MockContactDirectoryProvider provider1 = (MockContactDirectoryProvider) addProvider(
-                MockContactDirectoryProvider.class, "authority1");
-
-        MatrixCursor response1 = provider1.createResponseCursor();
-        addDirectoryRow(response1, "account-name1", "account-type1", "display-name1", 1,
-                Directory.EXPORT_SUPPORT_NONE, Directory.SHORTCUT_SUPPORT_NONE,
-                Directory.PHOTO_SUPPORT_NONE);
-
-        mDirectoryManager.scanAllPackages(/* rescan=*/ false);
-
-        Cursor cursor = mResolver.query(Directory.CONTENT_URI, new String[]{Directory._ID}, null,
-                null, null);
-        cursor.moveToPosition(2);
-        long directoryId = cursor.getLong(0);
-        cursor.close();
-
-        Uri contentUri = ContactsContract.PhoneLookup.CONTENT_FILTER_URI.buildUpon().appendPath(
-                "123").appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY,
-                String.valueOf(directoryId)).build();
-
-        mResolver.query(contentUri, null, null, null, null);
-
-        verify(provider1.mock).query(any(), any(), any(), any(), any());
-    }
-
-    @Test
-    @EnableFlags({Flags.FLAG_DIRECTORY_PROVIDER_QUERY_PERMISSION_CHECK})
     public void testForwardingToDirectoryProvider_providerWithoutWriteContacts_doesNotForwardQueries()
             throws Exception {
         mPackageManager.setInstalledPackages(
@@ -701,7 +662,6 @@ public class ContactDirectoryManagerTest extends BaseContactsProvider2Test {
 
 
     @Test
-    @EnableFlags({Flags.FLAG_DIRECTORY_PROVIDER_QUERY_PERMISSION_CHECK})
     public void testForwardingToDirectoryProvider_providerWithoutReadCallLog_doesNotForwardPhoneLookup()
             throws Exception {
         mPackageManager.setInstalledPackages(
@@ -734,7 +694,6 @@ public class ContactDirectoryManagerTest extends BaseContactsProvider2Test {
     }
 
     @Test
-    @EnableFlags({Flags.FLAG_DIRECTORY_PROVIDER_QUERY_PERMISSION_CHECK})
     public void testForwardingToDirectoryProvider_providerWithCompatChangeNotEnabled_permissionsNotRequired()
             throws Exception {
         mPackageManager.setInstalledPackages(
