@@ -1,0 +1,134 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License
+ */
+package com.android.providers.contacts.people.directory;
+
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
+import android.database.Cursor;
+import android.util.Log;
+import android.provider.PeopleContract;
+
+import com.android.providers.contacts.util.NeededForTesting;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Manager for People Directories.
+ *
+ * <p>This is the front-facing layer that should be used to interact with the rest of the app,
+ * instead of {@link PeopleDirectoryDao}.
+ */
+@NeededForTesting
+public class PeopleDirectoryManager {
+    private static final String TAG = "PeopleDirectoryManager";
+
+    private final Context mContext;
+    private final PeopleDirectoryDao mPeopleDirectoryDao;
+
+    /** Creates a new instance of {@link PeopleDirectoryManager}. */
+    public PeopleDirectoryManager(Context context) {
+        mContext = context;
+        mPeopleDirectoryDao = new PeopleDirectoryDao(new PeopleDirectoryDbHelper(context));
+    }
+
+    /** Discovers people directories installed on the device and syncs them to the database. */
+    public void discoverAndSyncDirectories() {
+        Log.d(TAG, "Starting People Directory discovery");
+        List<ProviderInfo> peopleDirectories = discoverPeopleDirectories();
+        Log.d(
+                TAG,
+                "Found "
+                        + peopleDirectories.size()
+                        + " People Directories. Adding to People Provider db.");
+        mPeopleDirectoryDao.replaceAllDirectories(peopleDirectories);
+    }
+
+    private List<ProviderInfo> discoverPeopleDirectories() {
+        PackageManager packageManager = mContext.getPackageManager();
+        List<ProviderInfo> directoryInfoList = new ArrayList<>();
+
+        List<ProviderInfo> providers =
+                // UID param is ignored when processName is null.
+                packageManager.queryContentProviders(
+                        /* processName= */ null, /* uid= */ 0, PackageManager.GET_META_DATA);
+        if (providers != null) {
+            Map<String, List<ProviderInfo>> providersByPackage = new HashMap<>();
+            for (ProviderInfo provider : providers) {
+                if (provider.authority == null) {
+                    continue;
+                }
+                if (isPeopleProvider(provider)) {
+                    providersByPackage
+                            .computeIfAbsent(provider.packageName, k -> new ArrayList<>())
+                            .add(provider);
+                }
+            }
+
+            for (Map.Entry<String, List<ProviderInfo>> entry : providersByPackage.entrySet()) {
+                if (entry.getValue().size() == 1) {
+                    directoryInfoList.add(entry.getValue().get(0));
+                } else {
+                    Log.w(
+                            TAG,
+                            "Skipping People Directory from "
+                                    + entry.getKey()
+                                    + " because it provides multiple directories");
+                }
+            }
+        }
+        return directoryInfoList;
+    }
+
+    private boolean isPeopleProvider(ProviderInfo provider) {
+        return provider.metaData != null
+                && provider.metaData.getBoolean(PeopleContract.Directory.DIRECTORY_METADATA);
+    }
+
+    /**
+     * Queries the directories table.
+     *
+     * @param projection The columns to return.
+     * @return A {@link Cursor} containing the query results.
+     */
+    public Cursor queryDirectoriesTable(String[] projection) {
+        return mPeopleDirectoryDao.queryDirectoriesTable(projection);
+    }
+
+    /**
+     * Gets the directory info for a collection of package names.
+     *
+     * @param packageNames The collection of package names to filter by.
+     * @return A list of {@link PeopleDirectoryInfo} matching the given package names.
+     */
+    public List<PeopleDirectoryInfo> getDirectoryInfosByPackageNames(
+            Collection<String> packageNames) {
+        return mPeopleDirectoryDao.getDirectoryInfos(packageNames);
+    }
+
+    /**
+     * Gets all directory info from the database.
+     *
+     * @return A list of all {@link PeopleDirectoryInfo} in the database.
+     */
+    public List<PeopleDirectoryInfo> getAllDirectoryInfos() {
+        return mPeopleDirectoryDao.getDirectoryInfos();
+    }
+}
