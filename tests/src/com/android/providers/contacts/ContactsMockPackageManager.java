@@ -172,6 +172,11 @@ public class ContactsMockPackageManager extends MockPackageManager {
         }
         return ret;
     }
+    @Override
+    public List<ProviderInfo> queryContentProviders(String processName, int uid, int flags) {
+        return queryContentProviders(processName, uid, flags, null);
+    }
+
 
     @Override
     public int checkPermission(String permission, String packageName) {
