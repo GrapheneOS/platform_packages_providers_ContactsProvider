@@ -16,37 +16,6 @@
 
 package com.android.providers.contacts.aggregation;
 
-import com.android.internal.annotations.VisibleForTesting;
-import com.android.providers.contacts.ContactLookupKey;
-import com.android.providers.contacts.ContactsDatabaseHelper;
-import com.android.providers.contacts.ContactsDatabaseHelper.AccountsColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.AggregatedPresenceColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.ContactsColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.DataColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.NameLookupColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.NameLookupType;
-import com.android.providers.contacts.ContactsDatabaseHelper.PhoneLookupColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.PresenceColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.RawContactsColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.StatusUpdatesColumns;
-import com.android.providers.contacts.ContactsDatabaseHelper.Tables;
-import com.android.providers.contacts.ContactsDatabaseHelper.Views;
-import com.android.providers.contacts.ContactsProvider2;
-import com.android.providers.contacts.NameLookupBuilder;
-import com.android.providers.contacts.NameNormalizer;
-import com.android.providers.contacts.NameSplitter;
-import com.android.providers.contacts.PhotoPriorityResolver;
-import com.android.providers.contacts.ReorderingCursorWrapper;
-import com.android.providers.contacts.TransactionContext;
-import com.android.providers.contacts.aggregation.util.CommonNicknameCache;
-import com.android.providers.contacts.aggregation.util.ContactAggregatorHelper;
-import com.android.providers.contacts.aggregation.util.ContactMatcher;
-import com.android.providers.contacts.aggregation.util.MatchScore;
-import com.android.providers.contacts.util.Clock;
-import com.google.android.collect.Maps;
-import com.google.common.collect.HashMultimap;
-import com.google.common.collect.Multimap;
-
 import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
@@ -72,6 +41,36 @@ import android.util.ArraySet;
 import android.util.EventLog;
 import android.util.Log;
 import android.util.Slog;
+
+import com.android.internal.annotations.VisibleForTesting;
+import com.android.providers.contacts.ContactLookupKey;
+import com.android.providers.contacts.ContactsDatabaseHelper;
+import com.android.providers.contacts.ContactsDatabaseHelper.AccountsColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.AggregatedPresenceColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.ContactsColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.DataColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.NameLookupColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.NameLookupType;
+import com.android.providers.contacts.ContactsDatabaseHelper.PhoneLookupColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.PresenceColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.RawContactsColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.StatusUpdatesColumns;
+import com.android.providers.contacts.ContactsDatabaseHelper.Tables;
+import com.android.providers.contacts.ContactsDatabaseHelper.Views;
+import com.android.providers.contacts.ContactsProvider2;
+import com.android.providers.contacts.NameLookupBuilder;
+import com.android.providers.contacts.NameNormalizer;
+import com.android.providers.contacts.NameSplitter;
+import com.android.providers.contacts.PhotoPriorityResolver;
+import com.android.providers.contacts.ReorderingCursorWrapper;
+import com.android.providers.contacts.TransactionContext;
+import com.android.providers.contacts.aggregation.util.ContactAggregatorHelper;
+import com.android.providers.contacts.aggregation.util.ContactMatcher;
+import com.android.providers.contacts.aggregation.util.MatchScore;
+import com.android.providers.contacts.util.Clock;
+
+import com.google.common.collect.HashMultimap;
+import com.google.common.collect.Multimap;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -162,6 +161,7 @@ public abstract class AbstractContactAggregator {
     protected SQLiteStatement mStarredUpdate;
     protected SQLiteStatement mSendToVoicemailUpdate;
     protected SQLiteStatement mPinnedUpdate;
+    protected SQLiteStatement mContactColorUpdate;
     protected SQLiteStatement mContactIdAndMarkAggregatedUpdate;
     protected SQLiteStatement mContactIdUpdate;
     protected SQLiteStatement mContactUpdate;
@@ -354,8 +354,18 @@ public abstract class AbstractContactAggregator {
                 + Contacts.PINNED + " = IFNULL((SELECT MIN(" + RawContacts.PINNED + ") FROM "
                 + Tables.RAW_CONTACTS + " WHERE " + RawContacts.CONTACT_ID + "="
                 + ContactsColumns.CONCRETE_ID + " AND " + RawContacts.PINNED + ">"
-                + PinnedPositions.UNPINNED + ")," + PinnedPositions.UNPINNED + ") "
+                + PinnedPositions.UNPINNED + "),"
+                + PinnedPositions.UNPINNED + ") "
                 + "WHERE " + Contacts._ID + "=?");
+
+        // Update the contact's color only if the incoming raw_contact has a color set.
+        mContactColorUpdate = db.compileStatement("UPDATE " + Tables.CONTACTS + " SET "
+                + Contacts.COLOR + "=IFNULL((SELECT "
+                + RawContacts.COLOR + " FROM "
+                + Tables.RAW_CONTACTS + " WHERE " + RawContacts._ID + "=?"
+                + " AND " + RawContacts.COLOR + " IS NOT NULL"
+                + "), " + Contacts.COLOR + ")"
+                + " WHERE " + Contacts._ID + "=?");
 
         mContactIdAndMarkAggregatedUpdate = db.compileStatement(
                 "UPDATE " + Tables.RAW_CONTACTS +
@@ -1274,9 +1284,10 @@ public abstract class AbstractContactAggregator {
                         + DataColumns.CONCRETE_MIMETYPE_ID + ","
                         + Data.IS_SUPER_PRIMARY + ","
                         + Photo.PHOTO_FILE_ID + ","
-                        + SQL_FORMAT_HAS_SUPER_PRIMARY_NAME +
-                " FROM " + Tables.RAW_CONTACTS +
-                " JOIN " + Tables.ACCOUNTS + " ON ("
+                        + SQL_FORMAT_HAS_SUPER_PRIMARY_NAME + ","
+                        + RawContacts.COLOR
+                        + " FROM " + Tables.RAW_CONTACTS
+                        + " JOIN " + Tables.ACCOUNTS + " ON ("
                     + AccountsColumns.CONCRETE_ID + "=" + RawContactsColumns.CONCRETE_ACCOUNT_ID
                     + ")" +
                 " LEFT OUTER JOIN " + Tables.DATA +
@@ -1311,6 +1322,7 @@ public abstract class AbstractContactAggregator {
         int IS_SUPER_PRIMARY = 15;
         int PHOTO_FILE_ID = 16;
         int HAS_SUPER_PRIMARY_NAME = 17;
+        int RAW_CONTACT_COLOR = 18;
     }
 
     protected interface ContactReplaceSqlStatement {
@@ -1328,8 +1340,9 @@ public abstract class AbstractContactAggregator {
                         + Contacts.PINNED + "=?, "
                         + Contacts.HAS_PHONE_NUMBER + "=?, "
                         + Contacts.LOOKUP_KEY + "=?, "
-                        + Contacts.CONTACT_LAST_UPDATED_TIMESTAMP + "=? " +
-                " WHERE " + Contacts._ID + "=?";
+                        + Contacts.CONTACT_LAST_UPDATED_TIMESTAMP + "=?, "
+                        + Contacts.COLOR + "=? "
+                        + " WHERE " + Contacts._ID + "=?";
 
         String INSERT_SQL =
                 "INSERT INTO " + Tables.CONTACTS + " ("
@@ -1344,9 +1357,10 @@ public abstract class AbstractContactAggregator {
                         + Contacts.PINNED + ", "
                         + Contacts.HAS_PHONE_NUMBER + ", "
                         + Contacts.LOOKUP_KEY + ", "
-                        + Contacts.CONTACT_LAST_UPDATED_TIMESTAMP
+                        + Contacts.CONTACT_LAST_UPDATED_TIMESTAMP + ", "
+                        + Contacts.COLOR
                         + ") " +
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
         int NAME_RAW_CONTACT_ID = 1;
         int PHOTO_ID = 2;
@@ -1360,7 +1374,8 @@ public abstract class AbstractContactAggregator {
         int HAS_PHONE_NUMBER = 10;
         int LOOKUP_KEY = 11;
         int CONTACT_LAST_UPDATED_TIMESTAMP = 12;
-        int CONTACT_ID = 13;
+        int CONTACT_COLOR = 13;
+        int CONTACT_ID = 14;
     }
 
     /**
@@ -1399,6 +1414,7 @@ public abstract class AbstractContactAggregator {
         long contactLastTimeContacted = 0;
         int contactTimesContacted = 0;
         int contactStarred = 0;
+        String contactColor = null;
         int contactPinned = Integer.MAX_VALUE;
         int hasPhoneNumber = 0;
         StringBuilder lookupKey = new StringBuilder();
@@ -1454,6 +1470,10 @@ public abstract class AbstractContactAggregator {
 
                     if (c.getInt(RawContactsQuery.STARRED) != 0) {
                         contactStarred = 1;
+                    }
+
+                    if (!c.isNull(RawContactsQuery.RAW_CONTACT_COLOR)) {
+                        contactColor = c.getString(RawContactsQuery.RAW_CONTACT_COLOR);
                     }
 
                     // contactPinned should be the lowest value of its constituent raw contacts,
@@ -1534,6 +1554,8 @@ public abstract class AbstractContactAggregator {
                 contactStarred);
         statement.bindLong(ContactReplaceSqlStatement.PINNED,
                 contactPinned);
+        DatabaseUtils.bindObjectToProgram(statement, ContactReplaceSqlStatement.CONTACT_COLOR,
+                contactColor);
         statement.bindLong(ContactReplaceSqlStatement.HAS_PHONE_NUMBER,
                 hasPhoneNumber);
         statement.bindString(ContactReplaceSqlStatement.LOOKUP_KEY,
@@ -1943,6 +1965,20 @@ public abstract class AbstractContactAggregator {
         }
         mPinnedUpdate.bindLong(1, contactId);
         mPinnedUpdate.execute();
+    }
+
+    /**
+     * Execute {@link SQLiteStatement} that will update the
+     * contact color for the given {@link RawContacts#_ID}.
+     */
+    public final void updateContactColor(long rawContactId) {
+        long contactId = mDbHelper.getContactId(rawContactId);
+        if (contactId == 0) {
+            return;
+        }
+        mContactColorUpdate.bindLong(1, rawContactId);
+        mContactColorUpdate.bindLong(2, contactId);
+        mContactColorUpdate.execute();
     }
 
     /**
