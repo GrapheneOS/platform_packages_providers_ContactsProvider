@@ -23,6 +23,7 @@ import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.provider.Flags.newAccountAttributesApiEnabled;
 
 import static com.android.providers.contacts.flags.Flags.cp2SyncSearchIndexFlag;
+import static com.android.providers.contacts.flags.Flags.directoryProviderQueryPermissionCheck;
 import static com.android.providers.contacts.flags.Flags.disableCp2AccountMoveFlag;
 import static com.android.providers.contacts.flags.Flags.enforceStrictSqlChecks;
 import static com.android.providers.contacts.flags.Flags.logCallMethod;
@@ -6605,23 +6606,25 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
             final String packageName = directoryInfo.packageName;
             // enforce permissions
-            final int queryType = sUriMatcher.match(uri);
-            final PackageManager pm = getContext().getPackageManager();
-            UserHandle userHandle = getContext().getUser();
-            if (mCompatChangeEnabledFunction3.isChangeEnabled(
-                    ChangeIds.REQUIRE_PERMISSIONS_FOR_DIRECTORY_QUERIES,
-                    directoryInfo.packageName, userHandle)) {
-                if (queryType == PHONE_LOOKUP || queryType == PHONES_FILTER) {
-                    if (pm.checkPermission(READ_CALL_LOG, packageName) != PERMISSION_GRANTED) {
+            if (directoryProviderQueryPermissionCheck()) {
+                final int queryType = sUriMatcher.match(uri);
+                final PackageManager pm = getContext().getPackageManager();
+                UserHandle userHandle = getContext().getUser();
+                if (mCompatChangeEnabledFunction3.isChangeEnabled(
+                        ChangeIds.REQUIRE_PERMISSIONS_FOR_DIRECTORY_QUERIES,
+                        directoryInfo.packageName, userHandle)) {
+                    if (queryType == PHONE_LOOKUP || queryType == PHONES_FILTER) {
+                        if (pm.checkPermission(READ_CALL_LOG, packageName) != PERMISSION_GRANTED) {
+                            Log.w(TAG, "Package " + packageName
+                                    + " does not have permission for phone lookup queries.");
+                            return null;
+                        }
+                    }
+                    if (pm.checkPermission(WRITE_CONTACTS, packageName) != PERMISSION_GRANTED) {
                         Log.w(TAG, "Package " + packageName
-                                + " does not have permission for phone lookup queries.");
+                                + " does not have permission for contact lookup queries.");
                         return null;
                     }
-                }
-                if (pm.checkPermission(WRITE_CONTACTS, packageName) != PERMISSION_GRANTED) {
-                    Log.w(TAG, "Package " + packageName
-                            + " does not have permission for contact lookup queries.");
-                    return null;
                 }
             }
             cursor = getContext().getContentResolver().query(
