@@ -1,0 +1,210 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License
+ */
+package com.android.providers.contacts.people.core;
+
+import android.content.Context;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.annotation.NonNull;
+import android.annotation.Nullable;
+import android.provider.BaseColumns;
+import android.provider.PeopleContract;
+
+import com.android.providers.contacts.util.NeededForTesting;
+
+/** Database helper for the caching layer of People Directory query results. */
+@NeededForTesting
+public class PeopleCacheDbHelper extends SQLiteOpenHelper {
+
+    public static final int DATABASE_VERSION = 1;
+    public static final String DATABASE_NAME = "people_cache.db";
+
+    /**
+     * Schema definition for the "persons" table. This table stores the profile data of cached
+     * persons.
+     */
+    @NeededForTesting
+    public static final class PersonEntry implements BaseColumns {
+        public static final String TABLE_NAME = "persons";
+
+        public static final String COLUMN_NAME_PACKAGE_NAME = "package_name";
+        public static final String COLUMN_NAME_LOOKUP_KEY = "lookup_key";
+        public static final String COLUMN_NAME_PHOTO_URI = "photo_uri";
+        public static final String COLUMN_NAME_DISPLAY_NAME = "display_name";
+        public static final String COLUMN_NAME_CAPABILITY = "capability";
+        public static final String COLUMN_NAME_LAST_UPDATED = "last_updated";
+    }
+
+    /**
+     * Schema definition for the "person_queries" table. This table stores the metadata for queries
+     * (e.g., phone number searches) performed against directory providers.
+     */
+    @NeededForTesting
+    public static final class PersonQueryEntry implements BaseColumns {
+        public static final String TABLE_NAME = "person_queries";
+
+        public static final String COLUMN_NAME_PACKAGE_NAME = "package_name";
+        public static final String COLUMN_NAME_QUERY_TYPE = "query_type";
+        public static final String COLUMN_NAME_QUERY_VALUE = "query_value";
+        public static final String COLUMN_NAME_LAST_UPDATED = "last_updated";
+    }
+
+    /**
+     * Schema definition for the "person_query_results" table. This table maps queries to the
+     * persons that matched them.
+     */
+    @NeededForTesting
+    public static final class PersonQueryResultEntry implements BaseColumns {
+        public static final String TABLE_NAME = "person_query_results";
+
+        public static final String COLUMN_NAME_QUERY_ID = "query_id";
+        public static final String COLUMN_NAME_PERSON_ID = "person_id";
+    }
+
+    /** Schema definition for the "groups" table. This table stores cached group records. */
+    @NeededForTesting
+    public static final class GroupEntry implements BaseColumns {
+        public static final String TABLE_NAME = "groups";
+
+        public static final String COLUMN_NAME_PACKAGE_NAME = "package_name";
+        public static final String COLUMN_NAME_GROUP_LOOKUP_KEY = "group_lookup_key";
+        public static final String COLUMN_NAME_TITLE = "title";
+        public static final String COLUMN_NAME_LAST_UPDATED = "last_updated";
+    }
+
+    // No GroupQueryEntry class is needed, because currently group only supports query by group
+    // lookup key.
+
+    private static final String SQL_CREATE_PERSONS_TABLE =
+            "CREATE TABLE "
+                    + PersonEntry.TABLE_NAME
+                    + " ("
+                    + PersonEntry._ID
+                    + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + PersonEntry.COLUMN_NAME_PACKAGE_NAME
+                    + " TEXT NOT NULL, "
+                    + PersonEntry.COLUMN_NAME_LOOKUP_KEY
+                    + " TEXT NOT NULL, "
+                    + PersonEntry.COLUMN_NAME_PHOTO_URI
+                    + " TEXT, "
+                    + PersonEntry.COLUMN_NAME_DISPLAY_NAME
+                    + " TEXT, "
+                    + PersonEntry.COLUMN_NAME_CAPABILITY
+                    + " INTEGER, "
+                    + PersonEntry.COLUMN_NAME_LAST_UPDATED
+                    + " INTEGER, "
+                    + "UNIQUE ("
+                    + PersonEntry.COLUMN_NAME_PACKAGE_NAME
+                    + ", "
+                    + PersonEntry.COLUMN_NAME_LOOKUP_KEY
+                    + ")"
+                    + ")";
+
+    private static final String SQL_CREATE_GROUPS_TABLE =
+            "CREATE TABLE "
+                    + GroupEntry.TABLE_NAME
+                    + " ("
+                    + GroupEntry.COLUMN_NAME_PACKAGE_NAME
+                    + " TEXT NOT NULL, "
+                    + GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY
+                    + " TEXT NOT NULL, "
+                    + GroupEntry.COLUMN_NAME_TITLE
+                    + " TEXT, "
+                    + GroupEntry.COLUMN_NAME_LAST_UPDATED
+                    + " INTEGER, "
+                    + "PRIMARY KEY ("
+                    + GroupEntry.COLUMN_NAME_PACKAGE_NAME
+                    + ", "
+                    + GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY
+                    + ")"
+                    + ")";
+
+    private static final String SQL_CREATE_PERSON_QUERIES_TABLE =
+            "CREATE TABLE "
+                    + PersonQueryEntry.TABLE_NAME
+                    + " ("
+                    + PersonQueryEntry._ID
+                    + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME
+                    + " TEXT NOT NULL, "
+                    + PersonQueryEntry.COLUMN_NAME_QUERY_TYPE
+                    + " TEXT NOT NULL, "
+                    + PersonQueryEntry.COLUMN_NAME_QUERY_VALUE
+                    + " TEXT NOT NULL, "
+                    + PersonQueryEntry.COLUMN_NAME_LAST_UPDATED
+                    + " INTEGER, "
+                    + "UNIQUE ("
+                    + PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME
+                    + ", "
+                    + PersonQueryEntry.COLUMN_NAME_QUERY_TYPE
+                    + ", "
+                    + PersonQueryEntry.COLUMN_NAME_QUERY_VALUE
+                    + ")"
+                    + ")";
+
+    private static final String SQL_CREATE_PERSON_QUERY_RESULTS_TABLE =
+            "CREATE TABLE "
+                    + PersonQueryResultEntry.TABLE_NAME
+                    + " ("
+                    + PersonQueryResultEntry.COLUMN_NAME_QUERY_ID
+                    + " INTEGER NOT NULL, "
+                    + PersonQueryResultEntry.COLUMN_NAME_PERSON_ID
+                    + " INTEGER NOT NULL, "
+                    + "PRIMARY KEY ("
+                    + PersonQueryResultEntry.COLUMN_NAME_QUERY_ID
+                    + ", "
+                    + PersonQueryResultEntry.COLUMN_NAME_PERSON_ID
+                    + "), "
+                    + "FOREIGN KEY ("
+                    + PersonQueryResultEntry.COLUMN_NAME_QUERY_ID
+                    + ") REFERENCES "
+                    + PersonQueryEntry.TABLE_NAME
+                    + "("
+                    + PersonQueryEntry._ID
+                    + ") ON DELETE CASCADE, "
+                    + "FOREIGN KEY ("
+                    + PersonQueryResultEntry.COLUMN_NAME_PERSON_ID
+                    + ") REFERENCES "
+                    + PersonEntry.TABLE_NAME
+                    + "("
+                    + PersonEntry._ID
+                    + ") ON DELETE CASCADE"
+                    + ")";
+
+    @NeededForTesting
+    public PeopleCacheDbHelper(@NonNull Context context) {
+        super(context, DATABASE_NAME, null, DATABASE_VERSION);
+    }
+
+    @Override
+    public void onConfigure(@NonNull SQLiteDatabase db) {
+        super.onConfigure(db);
+        db.setForeignKeyConstraintsEnabled(true);
+    }
+
+    @Override
+    public void onCreate(@NonNull SQLiteDatabase db) {
+        db.execSQL(SQL_CREATE_PERSONS_TABLE);
+        db.execSQL(SQL_CREATE_GROUPS_TABLE);
+        db.execSQL(SQL_CREATE_PERSON_QUERIES_TABLE);
+        db.execSQL(SQL_CREATE_PERSON_QUERY_RESULTS_TABLE);
+    }
+
+    @Override
+    public void onUpgrade(@NonNull SQLiteDatabase db, int oldVersion, int newVersion) {
+        // No-op because this is the first version of the database.
+    }
+}
