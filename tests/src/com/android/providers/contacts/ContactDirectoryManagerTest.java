@@ -18,6 +18,7 @@ package com.android.providers.contacts;
 
 import static android.content.pm.Flags.FLAG_STAY_STOPPED;
 
+import static org.junit.Assert.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -235,6 +236,61 @@ public class ContactDirectoryManagerTest extends BaseContactsProvider2Test {
                 "com.android.contacts", null, null,
                 null, -1 /* =any */, Directory.EXPORT_SUPPORT_NONE,
                 Directory.SHORTCUT_SUPPORT_FULL, Directory.PHOTO_SUPPORT_FULL);
+
+        cursor.close();
+    }
+
+    @Test
+    public void testScanAllProviders_ignoreInvalidAuthority() throws Exception {
+        mPackageManager.setInstalledPackages(
+                Lists.newArrayList(
+                        createProviderPackage("test.package1", "authority1"),
+                        createProviderPackage("test.package2", "10@@authority2"),
+                        createPackage("test.packageX", "authorityX", false)));
+
+        MockContactDirectoryProvider provider1 =
+                (MockContactDirectoryProvider)
+                        addProvider(MockContactDirectoryProvider.class, "authority1");
+
+        MatrixCursor response1 = provider1.createResponseCursor();
+        addDirectoryRow(
+                response1,
+                "account-name1",
+                "account-type1",
+                "display-name1",
+                1,
+                Directory.EXPORT_SUPPORT_NONE,
+                Directory.SHORTCUT_SUPPORT_NONE,
+                Directory.PHOTO_SUPPORT_FULL_SIZE_ONLY);
+
+        assertEquals(1, mDirectoryManager.scanAllPackages(/* rescan= */ false));
+
+        Cursor cursor =
+                mResolver.query(
+                        Directory.CONTENT_URI,
+                        null,
+                        null,
+                        null,
+                        /* order by=*/ Directory.DIRECTORY_AUTHORITY
+                                + ","
+                                + Directory.ACCOUNT_NAME
+                                + ","
+                                + Directory._ID);
+
+        // We expect 3 rows: 1 from  the valid test.package1  and 2 default system directories.
+        assertEquals(3, cursor.getCount());
+
+        // Assert that test.package2 is not present in the results, but test.package1 is.
+        boolean foundPackage1 = false;
+        cursor.moveToPosition(-1);
+        while (cursor.moveToNext()) {
+            String pkg = cursor.getString(cursor.getColumnIndex(Directory.PACKAGE_NAME));
+            if ("test.package1".equals(pkg)) {
+                foundPackage1 = true;
+            }
+            assertNotEquals("test.package2 should not be present", "test.package2", pkg);
+        }
+        assertTrue("test.package1 should be present", foundPackage1);
 
         cursor.close();
     }
