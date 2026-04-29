@@ -77,6 +77,15 @@ flag {
    bug: "438754194"
 }
 flag {
+   name: "directory_provider_query_permission_check"
+   namespace: "contacts"
+   description: "Enables READ_CALL_LOG and WRITE_CONTACTS permissions checks for directory provider queries."
+   bug: "157720069"
+   metadata {
+       purpose: PURPOSE_BUGFIX
+   }
+}
+flag {
    name: "enforce_strict_sql_checks"
    namespace: "profile_experiences"
    description: "Enforces strict sql checks for callers without READ_CONTACTS permission"
