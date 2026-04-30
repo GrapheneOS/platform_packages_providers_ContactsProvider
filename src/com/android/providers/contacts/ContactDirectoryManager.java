@@ -17,6 +17,7 @@
 package com.android.providers.contacts;
 
 import android.annotation.NonNull;
+import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
@@ -444,6 +445,13 @@ public class ContactDirectoryManager {
         if (providers != null) {
             for (ProviderInfo provider : providers) {
                 if (isDirectoryProvider(provider)) {
+                    if (ContentProvider.getUserIdFromAuthority(provider.authority, -1) != -1) {
+                        Log.e(
+                                TAG,
+                                "Ignoring directory provider with authority containing a userId: "
+                                        + provider.authority);
+                        continue;
+                    }
                     queryDirectoriesForAuthority(directories, provider);
                 }
             }

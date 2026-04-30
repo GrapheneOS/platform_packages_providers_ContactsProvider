@@ -44,6 +44,7 @@ import android.app.BroadcastOptions;
 import android.app.SearchManager;
 import android.app.compat.CompatChanges;
 import android.content.BroadcastReceiver;
+import android.content.ContentProvider;
 import android.content.ContentProviderOperation;
 import android.content.ContentProviderResult;
 import android.content.ContentResolver;
@@ -6543,6 +6544,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
             return null;
         }
 
+        // Reject the request if the authority contains a userId prefix
+        if (ContentProvider.getUserIdFromAuthority(directoryInfo.authority, -1) != -1) {
+            throw new IllegalArgumentException("Directory authority must not contain a userId");
+        }
+
         if (projection == null) {
             projection = getDefaultProjection(uri, isDataProjectionRestricted());
         }
@@ -10100,6 +10106,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
             if (directoryInfo == null) {
                 Log.e(TAG, "Invalid directory ID: " + uri);
                 return null;
+            }
+
+            // Reject the request if the authority contains a userId prefix
+            if (ContentProvider.getUserIdFromAuthority(directoryInfo.authority, -1) != -1) {
+                throw new IllegalArgumentException("Directory authority must not contain a userId");
             }
 
             final Uri directoryPhotoUri = Uri.parse(uri.getLastPathSegment());

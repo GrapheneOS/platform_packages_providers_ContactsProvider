@@ -485,6 +485,33 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
+    public void testQuery_directoryAuthorityWithUserId_throwsException() {
+        SQLiteDatabase db = mDbHelper.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put(Directory.PACKAGE_NAME, "test.package");
+        values.put(Directory.DIRECTORY_AUTHORITY, "10@authority");
+        values.put(Directory.TYPE_RESOURCE_ID, 1);
+        long directoryId = db.insert("directories", null, values);
+
+        Uri queryUri =
+                Contacts.CONTENT_URI
+                        .buildUpon()
+                        .appendQueryParameter(
+                                ContactsContract.DIRECTORY_PARAM_KEY, String.valueOf(directoryId))
+                        .build();
+
+        try {
+            mResolver.query(queryUri, null, null, null, null);
+            fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Directory authority must not contain a userId", e.getMessage());
+        } finally {
+            // Clean up
+            db.delete("directories", Directory._ID + "=" + directoryId, null);
+        }
+    }
+
+    @Test
     public void testContactsProjection() {
         assertProjection(Contacts.CONTENT_URI, new String[]{
                 Contacts._ID,
@@ -3536,7 +3563,8 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 "Tamago");
         insertEmail(rawContactId2, "eggs@farmers.org");
 
-        final long rawContactId3 = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+        final long rawContactId3 =
+                RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
         insertPhoneNumber(rawContactId3, "518-354-1111");
         insertEmail(rawContactId3, "doeadeer@afemaledeer.com");
 
@@ -7072,7 +7100,8 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     public void testAccountsUpdated() {
         // This is to ensure we do not delete contacts with null, null (account name, type)
         // accidentally.
-        long rawContactId3 = RawContactUtil.createRawContactWithName(mResolver, "James", "Sullivan");
+        long rawContactId3 =
+                RawContactUtil.createRawContactWithName(mResolver, "James", "Sullivan");
         insertPhoneNumber(rawContactId3, "5234567890");
         Uri rawContact3 = ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId3);
         assertEquals(1, getCount(RawContacts.CONTENT_URI, null, null));
