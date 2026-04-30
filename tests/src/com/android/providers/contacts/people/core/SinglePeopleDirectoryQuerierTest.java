@@ -54,13 +54,13 @@ public class SinglePeopleDirectoryQuerierTest {
     private PeopleCacheRepository mPeopleDb;
     private SinglePeopleDirectoryQuerier mQuerier;
     private PeopleDirectoryInfo mDirectoryInfo;
-    private TestPeopleDirectory mMockProvider;
+    private FakePeopleDirectory mMockProvider;
 
     @Before
     public void setUp() {
         Context appContext = ApplicationProvider.getApplicationContext();
         mMockContentResolver = new MockContentResolver();
-        mMockProvider = new TestPeopleDirectory();
+        mMockProvider = new FakePeopleDirectory();
 
         ProviderInfo info = new ProviderInfo();
         info.authority = "com.test.authority";
