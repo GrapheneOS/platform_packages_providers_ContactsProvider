@@ -11,6 +11,7 @@ android_test {
         "androidx.test.rules",
         "androidx.test.core",
         "androidx.test.ext.junit",
+        "truth",
         "androidx.test.uiautomator_uiautomator",
         "mockito-target-minus-junit4",
         "flag-junit",
