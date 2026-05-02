@@ -25,7 +25,6 @@ import static android.provider.Flags.newAccountAttributesApiEnabled;
 import static com.android.providers.contacts.flags.Flags.cp2SyncSearchIndexFlag;
 import static com.android.providers.contacts.flags.Flags.directoryProviderQueryPermissionCheck;
 import static com.android.providers.contacts.flags.Flags.disableCp2AccountMoveFlag;
-import static com.android.providers.contacts.flags.Flags.enforceStrictSqlChecks;
 import static com.android.providers.contacts.flags.Flags.logCallMethod;
 import static com.android.providers.contacts.flags.Flags.restrictPiiDataUriColumns;
 import static com.android.providers.contacts.util.PhoneAccountHandleMigrationUtils.TELEPHONY_COMPONENT_NAME;
@@ -11255,11 +11254,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
     private boolean canEnforceStrictSqlChecksForQueries() {
         // Strict Sql checks can be enforced when either
         // 1. Call is forwarded from SessionsProvider
-        // 2. The caller is another app (not cp2) not holding READ_CONTACTS + flag is enabled
+        // 2. The caller is another app (not cp2) not holding READ_CONTACTS
         // + caller is compatible with the change.
         return ContactsPickerSessionProvider.sIsForwardedFromSessionsProvider.get()
                 || (getContext().checkCallingOrSelfPermission(READ_PERMISSION) != PERMISSION_GRANTED
-                && enforceStrictSqlChecks()
                 && CompatChanges
                 .isChangeEnabled(ChangeIds.ENFORCE_STRICT_SQL_CHECKS, Binder.getCallingUid()));
     }
