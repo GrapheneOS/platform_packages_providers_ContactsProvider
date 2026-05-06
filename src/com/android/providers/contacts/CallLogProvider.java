@@ -855,11 +855,11 @@ public class CallLogProvider extends ContentProvider {
         try {
             Path callComposerDir = getCallComposerPictureDirectory(getContext(), uri);
             Path pictureFile = callComposerDir.resolve(uri.getLastPathSegment());
+            enforceValidCallLogPath(callComposerDir, pictureFile, "openFile");
             if (Files.notExists(pictureFile)) {
                 throw new FileNotFoundException(uri.toString()
                         + " does not correspond to a valid file.");
             }
-            enforceValidCallLogPath(callComposerDir, pictureFile,"openFile");
             return ParcelFileDescriptor.open(pictureFile.toFile(), modeInt);
         } catch (IOException e) {
             Log.e(TAG, "IOException while opening call composer file: " + e);
