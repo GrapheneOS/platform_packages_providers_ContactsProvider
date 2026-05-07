@@ -22,6 +22,7 @@ android_test {
         "StatsdTestUtils",
         "statsdprotolite",
         "compatibility-device-util-axt",
+        "android.app.flags-aconfig-java",
     ],
     libs: [
         "android.test.runner.stubs.system",

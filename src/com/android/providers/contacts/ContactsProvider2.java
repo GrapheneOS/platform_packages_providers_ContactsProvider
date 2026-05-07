@@ -210,14 +210,14 @@ import com.android.providers.contacts.util.UserUtils;
 import com.android.vcard.VCardComposer;
 import com.android.vcard.VCardConfig;
 
-import libcore.io.IoUtils;
-
 import com.google.android.collect.Lists;
 import com.google.android.collect.Maps;
 import com.google.android.collect.Sets;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
+
+import libcore.io.IoUtils;
 
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
@@ -681,34 +681,40 @@ public class ContactsProvider2 extends AbstractContactsProvider
             RawContacts.VERSION,
     };
 
-    private static final ProjectionMap sContactsColumns = ProjectionMap.builder()
-            .add(Contacts.CUSTOM_RINGTONE)
-            .add(Contacts.DISPLAY_NAME)
-            .add(Contacts.DISPLAY_NAME_ALTERNATIVE)
-            .add(Contacts.DISPLAY_NAME_SOURCE)
-            .add(Contacts.IN_DEFAULT_DIRECTORY)
-            .add(Contacts.IN_VISIBLE_GROUP)
-            .add(Contacts.LR_LAST_TIME_CONTACTED, "0")
-            .add(Contacts.LOOKUP_KEY)
-            .add(Contacts.PHONETIC_NAME)
-            .add(Contacts.PHONETIC_NAME_STYLE)
-            .add(Contacts.PHOTO_ID)
-            .add(Contacts.PHOTO_FILE_ID)
-            .add(Contacts.PHOTO_URI)
-            .add(Contacts.PHOTO_THUMBNAIL_URI)
-            .add(Contacts.SEND_TO_VOICEMAIL)
-            .add(Contacts.SORT_KEY_ALTERNATIVE)
-            .add(Contacts.SORT_KEY_PRIMARY)
-            .add(ContactsColumns.PHONEBOOK_LABEL_PRIMARY)
-            .add(ContactsColumns.PHONEBOOK_BUCKET_PRIMARY)
-            .add(ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE)
-            .add(ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE)
-            .add(Contacts.STARRED)
-            .add(Contacts.PINNED)
-            .add(Contacts.LR_TIMES_CONTACTED, "0")
-            .add(Contacts.HAS_PHONE_NUMBER)
-            .add(Contacts.CONTACT_LAST_UPDATED_TIMESTAMP)
-            .build();
+    private static final ProjectionMap sContactsColumns;
+    static {
+        ProjectionMap.Builder builder = ProjectionMap.builder()
+                .add(Contacts.CUSTOM_RINGTONE)
+                .add(Contacts.DISPLAY_NAME)
+                .add(Contacts.DISPLAY_NAME_ALTERNATIVE)
+                .add(Contacts.DISPLAY_NAME_SOURCE)
+                .add(Contacts.IN_DEFAULT_DIRECTORY)
+                .add(Contacts.IN_VISIBLE_GROUP)
+                .add(Contacts.LR_LAST_TIME_CONTACTED, "0")
+                .add(Contacts.LOOKUP_KEY)
+                .add(Contacts.PHONETIC_NAME)
+                .add(Contacts.PHONETIC_NAME_STYLE)
+                .add(Contacts.PHOTO_ID)
+                .add(Contacts.PHOTO_FILE_ID)
+                .add(Contacts.PHOTO_URI)
+                .add(Contacts.PHOTO_THUMBNAIL_URI)
+                .add(Contacts.SEND_TO_VOICEMAIL)
+                .add(Contacts.SORT_KEY_ALTERNATIVE)
+                .add(Contacts.SORT_KEY_PRIMARY)
+                .add(ContactsColumns.PHONEBOOK_LABEL_PRIMARY)
+                .add(ContactsColumns.PHONEBOOK_BUCKET_PRIMARY)
+                .add(ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE)
+                .add(ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE)
+                .add(Contacts.STARRED)
+                .add(Contacts.PINNED)
+                .add(Contacts.LR_TIMES_CONTACTED, "0")
+                .add(Contacts.HAS_PHONE_NUMBER)
+                .add(Contacts.CONTACT_LAST_UPDATED_TIMESTAMP);
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            builder.add(Contacts.COLOR);
+        }
+        sContactsColumns = builder.build();
+    }
 
     private static final ProjectionMap sContactsPresenceColumns = ProjectionMap.builder()
             .add(Contacts.CONTACT_PRESENCE,
@@ -741,6 +747,18 @@ public class ContactsProvider2 extends AbstractContactsProvider
             .add(RawContacts.BACKUP_ID)
             .add(RawContacts.VERSION)
             .build();
+
+    private static final Set<String> sAllowedColors = Set.of(
+            ContactsContract.COLOR_NONE,
+            ContactsContract.COLOR_WHITE,
+            ContactsContract.COLOR_RED,
+            ContactsContract.COLOR_BLUE,
+            ContactsContract.COLOR_GREEN,
+            ContactsContract.COLOR_CYAN,
+            ContactsContract.COLOR_PINK,
+            ContactsContract.COLOR_PURPLE,
+            ContactsContract.COLOR_YELLOW
+    );
 
     private static final ProjectionMap sRawContactColumnsRestricted = ProjectionMap.builder()
             .add(RawContacts.DATA_SET)
@@ -881,46 +899,58 @@ public class ContactsProvider2 extends AbstractContactsProvider
             .build();
 
     /** Contains just the raw contacts columns */
-    private static final ProjectionMap sRawContactsProjectionMap = ProjectionMap.builder()
-            .add(RawContacts._ID)
-            .add(RawContacts.CONTACT_ID)
-            .add(RawContacts.DELETED)
-            .add(RawContacts.DISPLAY_NAME_PRIMARY)
-            .add(RawContacts.DISPLAY_NAME_ALTERNATIVE)
-            .add(RawContacts.DISPLAY_NAME_SOURCE)
-            .add(RawContacts.PHONETIC_NAME)
-            .add(RawContacts.PHONETIC_NAME_STYLE)
-            .add(RawContacts.SORT_KEY_PRIMARY)
-            .add(RawContacts.SORT_KEY_ALTERNATIVE)
-            .add(RawContactsColumns.PHONEBOOK_LABEL_PRIMARY)
-            .add(RawContactsColumns.PHONEBOOK_BUCKET_PRIMARY)
-            .add(RawContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE)
-            .add(RawContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE)
-            .add(RawContacts.LR_TIMES_CONTACTED)
-            .add(RawContacts.LR_LAST_TIME_CONTACTED)
-            .add(RawContacts.CUSTOM_RINGTONE)
-            .add(RawContacts.SEND_TO_VOICEMAIL)
-            .add(RawContacts.STARRED)
-            .add(RawContacts.PINNED)
-            .add(RawContacts.AGGREGATION_MODE)
-            .add(RawContacts.RAW_CONTACT_IS_USER_PROFILE)
-            .add(RawContacts.METADATA_DIRTY)
-            .addAll(sRawContactColumns)
-            .addAll(sRawContactSyncColumns)
-            .build();
+    private static final ProjectionMap sRawContactsProjectionMap;
+    static {
+        ProjectionMap.Builder builder = ProjectionMap.builder()
+                .add(RawContacts._ID)
+                .add(RawContacts.CONTACT_ID)
+                .add(RawContacts.DELETED)
+                .add(RawContacts.DISPLAY_NAME_PRIMARY)
+                .add(RawContacts.DISPLAY_NAME_ALTERNATIVE)
+                .add(RawContacts.DISPLAY_NAME_SOURCE)
+                .add(RawContacts.PHONETIC_NAME)
+                .add(RawContacts.PHONETIC_NAME_STYLE)
+                .add(RawContacts.SORT_KEY_PRIMARY)
+                .add(RawContacts.SORT_KEY_ALTERNATIVE)
+                .add(RawContactsColumns.PHONEBOOK_LABEL_PRIMARY)
+                .add(RawContactsColumns.PHONEBOOK_BUCKET_PRIMARY)
+                .add(RawContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE)
+                .add(RawContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE)
+                .add(RawContacts.LR_TIMES_CONTACTED)
+                .add(RawContacts.LR_LAST_TIME_CONTACTED)
+                .add(RawContacts.CUSTOM_RINGTONE)
+                .add(RawContacts.SEND_TO_VOICEMAIL)
+                .add(RawContacts.STARRED)
+                .add(RawContacts.PINNED)
+                .add(RawContacts.AGGREGATION_MODE)
+                .add(RawContacts.RAW_CONTACT_IS_USER_PROFILE)
+                .add(RawContacts.METADATA_DIRTY)
+                .addAll(sRawContactColumns)
+                .addAll(sRawContactSyncColumns);
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            builder.add(RawContacts.COLOR);
+        }
+        sRawContactsProjectionMap = builder.build();
+    }
 
     /** Contains the columns from the raw entity view*/
-    private static final ProjectionMap sRawEntityProjectionMap = ProjectionMap.builder()
-            .add(RawContacts._ID)
-            .add(RawContacts.CONTACT_ID)
-            .add(RawContacts.Entity.DATA_ID)
-            .add(RawContacts.DELETED)
-            .add(RawContacts.STARRED)
-            .add(RawContacts.RAW_CONTACT_IS_USER_PROFILE)
-            .addAll(sRawContactColumns)
-            .addAll(sRawContactSyncColumns)
-            .addAll(sDataColumns)
-            .build();
+    private static final ProjectionMap sRawEntityProjectionMap;
+    static {
+        ProjectionMap.Builder builder = ProjectionMap.builder()
+                .add(RawContacts._ID)
+                .add(RawContacts.CONTACT_ID)
+                .add(RawContacts.Entity.DATA_ID)
+                .add(RawContacts.DELETED)
+                .add(RawContacts.STARRED)
+                .add(RawContacts.RAW_CONTACT_IS_USER_PROFILE)
+                .addAll(sRawContactColumns)
+                .addAll(sRawContactSyncColumns)
+                .addAll(sDataColumns);
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            builder.add(RawContacts.COLOR);
+        }
+        sRawEntityProjectionMap = builder.build();
+    }
 
     /** Contains the columns from the contact entity view*/
     private static final ProjectionMap sEntityProjectionMap = ProjectionMap.builder()
@@ -1013,56 +1043,61 @@ public class ContactsProvider2 extends AbstractContactsProvider
             .build();
 
     /** Contains the data and contacts columns, for joined tables */
-    private static final ProjectionMap sPhoneLookupProjectionMap =
-            ProjectionMap.builder()
-                    .add(PhoneLookup._ID, "contacts_view." + Contacts._ID)
-                    .add(PhoneLookup.CONTACT_ID, "contacts_view." + Contacts._ID)
-                    .add(PhoneLookup.DATA_ID, PhoneLookup.DATA_ID)
-                    .add(PhoneLookup.LOOKUP_KEY, "contacts_view." + Contacts.LOOKUP_KEY)
-                    .add(
-                            PhoneLookup.DISPLAY_NAME_SOURCE,
-                            "contacts_view." + Contacts.DISPLAY_NAME_SOURCE)
-                    .add(PhoneLookup.DISPLAY_NAME, "contacts_view." + Contacts.DISPLAY_NAME)
-                    .add(
-                            PhoneLookup.DISPLAY_NAME_ALTERNATIVE,
-                            "contacts_view." + Contacts.DISPLAY_NAME_ALTERNATIVE)
-                    .add(PhoneLookup.PHONETIC_NAME, "contacts_view." + Contacts.PHONETIC_NAME)
-                    .add(
-                            PhoneLookup.PHONETIC_NAME_STYLE,
-                            "contacts_view." + Contacts.PHONETIC_NAME_STYLE)
-                    .add(PhoneLookup.SORT_KEY_PRIMARY, "contacts_view." + Contacts.SORT_KEY_PRIMARY)
-                    .add(
-                            PhoneLookup.SORT_KEY_ALTERNATIVE,
-                            "contacts_view." + Contacts.SORT_KEY_ALTERNATIVE)
-                    .add(
-                            PhoneLookup.LR_LAST_TIME_CONTACTED,
-                            "contacts_view." + Contacts.LR_LAST_TIME_CONTACTED)
-                    .add(
-                            PhoneLookup.LR_TIMES_CONTACTED,
-                            "contacts_view." + Contacts.LR_TIMES_CONTACTED)
-                    .add(PhoneLookup.STARRED, "contacts_view." + Contacts.STARRED)
-                    .add(
-                            PhoneLookup.IN_DEFAULT_DIRECTORY,
-                            "contacts_view." + Contacts.IN_DEFAULT_DIRECTORY)
-                    .add(PhoneLookup.IN_VISIBLE_GROUP, "contacts_view." + Contacts.IN_VISIBLE_GROUP)
-                    .add(PhoneLookup.PHOTO_ID, "contacts_view." + Contacts.PHOTO_ID)
-                    .add(PhoneLookup.PHOTO_FILE_ID, "contacts_view." + Contacts.PHOTO_FILE_ID)
-                    .add(PhoneLookup.PHOTO_URI, "contacts_view." + Contacts.PHOTO_URI)
-                    .add(
-                            PhoneLookup.PHOTO_THUMBNAIL_URI,
-                            "contacts_view." + Contacts.PHOTO_THUMBNAIL_URI)
-                    .add(PhoneLookup.CUSTOM_RINGTONE, "contacts_view." + Contacts.CUSTOM_RINGTONE)
-                    .add(PhoneLookup.HAS_PHONE_NUMBER, "contacts_view." + Contacts.HAS_PHONE_NUMBER)
-                    .add(
-                            PhoneLookup.SEND_TO_VOICEMAIL,
-                            "contacts_view." + Contacts.SEND_TO_VOICEMAIL)
-                    .add(PhoneLookup.NUMBER, Phone.NUMBER)
-                    .add(PhoneLookup.TYPE, Phone.TYPE)
-                    .add(PhoneLookup.LABEL, Phone.LABEL)
-                    .add(PhoneLookup.NORMALIZED_NUMBER, Phone.NORMALIZED_NUMBER)
-                    .add(Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME)
-                    .add(Data.PREFERRED_PHONE_ACCOUNT_ID)
-                    .build();
+    private static final ProjectionMap sPhoneLookupProjectionMap;
+    static {
+        ProjectionMap.Builder builder = ProjectionMap.builder()
+                .add(PhoneLookup._ID, "contacts_view." + Contacts._ID)
+                .add(PhoneLookup.CONTACT_ID, "contacts_view." + Contacts._ID)
+                .add(PhoneLookup.DATA_ID, PhoneLookup.DATA_ID)
+                .add(PhoneLookup.LOOKUP_KEY, "contacts_view." + Contacts.LOOKUP_KEY)
+                .add(
+                        PhoneLookup.DISPLAY_NAME_SOURCE,
+                        "contacts_view." + Contacts.DISPLAY_NAME_SOURCE)
+                .add(PhoneLookup.DISPLAY_NAME, "contacts_view." + Contacts.DISPLAY_NAME)
+                .add(
+                        PhoneLookup.DISPLAY_NAME_ALTERNATIVE,
+                        "contacts_view." + Contacts.DISPLAY_NAME_ALTERNATIVE)
+                .add(PhoneLookup.PHONETIC_NAME, "contacts_view." + Contacts.PHONETIC_NAME)
+                .add(
+                        PhoneLookup.PHONETIC_NAME_STYLE,
+                        "contacts_view." + Contacts.PHONETIC_NAME_STYLE)
+                .add(PhoneLookup.SORT_KEY_PRIMARY, "contacts_view." + Contacts.SORT_KEY_PRIMARY)
+                .add(
+                        PhoneLookup.SORT_KEY_ALTERNATIVE,
+                        "contacts_view." + Contacts.SORT_KEY_ALTERNATIVE)
+                .add(
+                        PhoneLookup.LR_LAST_TIME_CONTACTED,
+                        "contacts_view." + Contacts.LR_LAST_TIME_CONTACTED)
+                .add(
+                        PhoneLookup.LR_TIMES_CONTACTED,
+                        "contacts_view." + Contacts.LR_TIMES_CONTACTED)
+                .add(PhoneLookup.STARRED, "contacts_view." + Contacts.STARRED)
+                .add(
+                        PhoneLookup.IN_DEFAULT_DIRECTORY,
+                        "contacts_view." + Contacts.IN_DEFAULT_DIRECTORY)
+                .add(PhoneLookup.IN_VISIBLE_GROUP, "contacts_view." + Contacts.IN_VISIBLE_GROUP)
+                .add(PhoneLookup.PHOTO_ID, "contacts_view." + Contacts.PHOTO_ID)
+                .add(PhoneLookup.PHOTO_FILE_ID, "contacts_view." + Contacts.PHOTO_FILE_ID)
+                .add(PhoneLookup.PHOTO_URI, "contacts_view." + Contacts.PHOTO_URI)
+                .add(
+                        PhoneLookup.PHOTO_THUMBNAIL_URI,
+                        "contacts_view." + Contacts.PHOTO_THUMBNAIL_URI)
+                .add(PhoneLookup.CUSTOM_RINGTONE, "contacts_view." + Contacts.CUSTOM_RINGTONE)
+                .add(PhoneLookup.HAS_PHONE_NUMBER, "contacts_view." + Contacts.HAS_PHONE_NUMBER)
+                .add(
+                        PhoneLookup.SEND_TO_VOICEMAIL,
+                        "contacts_view." + Contacts.SEND_TO_VOICEMAIL)
+                .add(PhoneLookup.NUMBER, Phone.NUMBER)
+                .add(PhoneLookup.TYPE, Phone.TYPE)
+                .add(PhoneLookup.LABEL, Phone.LABEL)
+                .add(PhoneLookup.NORMALIZED_NUMBER, Phone.NORMALIZED_NUMBER)
+                .add(Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME)
+                .add(Data.PREFERRED_PHONE_ACCOUNT_ID);
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            builder.add(PhoneLookup.COLOR, "contacts_view." + Contacts.COLOR);
+        }
+        sPhoneLookupProjectionMap = builder.build();
+    }
 
     /** Contains the just the {@link Groups} columns */
     private static final ProjectionMap sGroupsProjectionMap = ProjectionMap.builder()
@@ -3630,6 +3665,18 @@ public class ContactsProvider2 extends AbstractContactsProvider
         final ContentValues values = new ContentValues(inputValues);
         values.putNull(RawContacts.CONTACT_ID);
 
+        // Validate and insert contact color.
+        if (!android.app.Flags.enableIncomingCallLightColors()) {
+            values.remove(RawContacts.COLOR);
+        } else {
+            String color = values.getAsString(RawContacts.COLOR);
+            if (color != null) {
+                if (!sAllowedColors.contains(color)) {
+                    throw new IllegalArgumentException("Invalid color value: " + color);
+                }
+            }
+        }
+
         // Populate the relevant values before inserting the new entry into the database.
         final long accountId = replaceAccountInfoByAccountId(uri, values,
                 applyDefaultAccount);
@@ -5375,6 +5422,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         values = fixUpUsageColumnsForEdit(values);
 
+        if (!android.app.Flags.enableIncomingCallLightColors()) {
+            values.remove(RawContacts.COLOR);
+        } else if (values.containsKey(RawContacts.COLOR)) {
+            String color = values.getAsString(RawContacts.COLOR);
+            if (color != null && !sAllowedColors.contains(color)) {
+                throw new IllegalArgumentException("Invalid color value: " + color);
+            }
+        }
+
         if (values.size() == 0) {
             return 0; // Nothing to update; bail out.
         }
@@ -5495,6 +5551,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
                         rawContactId, callerIsSyncAdapter);
                     mSyncToNetwork |= !callerIsSyncAdapter;
                 }
+            }
+            if (values.containsKey(RawContacts.COLOR)
+                    && values.getAsString(RawContacts.COLOR) != null) {
+                aggregator.updateContactColor(rawContactId);
             }
             if (flagExists(values, RawContacts.SEND_TO_VOICEMAIL)) {
                 aggregator.updateSendToVoicemail(rawContactId);
@@ -5637,6 +5697,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         ContactsDatabaseHelper.copyLongValue(
                 values, RawContacts.PINNED,
                 inputValues, Contacts.PINNED);
+        ContactsDatabaseHelper.copyStringValue(
+                values, RawContacts.COLOR,
+                inputValues, Contacts.COLOR);
 
         if (values.size() == 0) {
             return 0;  // Nothing to update, bail out.
@@ -5693,6 +5756,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         ContactsDatabaseHelper.copyLongValue(
                 values, RawContacts.PINNED,
                 inputValues, Contacts.PINNED);
+        ContactsDatabaseHelper.copyStringValue(
+                values, RawContacts.COLOR,
+                inputValues, Contacts.COLOR);
 
         values.put(Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
                 Clock.getInstance().currentTimeMillis());
