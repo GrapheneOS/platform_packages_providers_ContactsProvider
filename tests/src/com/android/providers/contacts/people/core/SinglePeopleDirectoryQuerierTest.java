@@ -102,8 +102,8 @@ public class SinglePeopleDirectoryQuerierTest {
             PeopleContract.Persons.PHOTO_URI,
             PeopleContract.Persons.DISPLAY_NAME,
             PeopleContract.Persons.CAPABILITY,
-            PeopleContract.QUERY_ARG_SELECTION_TYPE,
-            PeopleContract.QUERY_ARG_SELECTION_VALUE
+            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+            PeopleContract.QUERY_ARG_SELECTION_TYPE
         };
         MatrixCursor seedCursor = new MatrixCursor(projection);
         seedCursor.addRow(
@@ -112,8 +112,8 @@ public class SinglePeopleDirectoryQuerierTest {
                     "photo1",
                     "name1",
                     1,
-                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
-                    "123456"
+                    "123456",
+                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
         mPeopleDb.cachePersonsQueryResult(mDirectoryInfo.packageName, seedCursor);
 
@@ -126,14 +126,22 @@ public class SinglePeopleDirectoryQuerierTest {
         Uri uri = Uri.parse("content://com.test.authority/persons");
 
         // Execute query
-        Cursor result = mQuerier.query(mDirectoryInfo, uri, queryArgs, null);
+        PeopleModels.PeopleQueryResult result =
+                mQuerier.query(mDirectoryInfo, uri, queryArgs, null);
 
         // Verify result
-        assertThat(result).isNotNull();
-        assertThat(result.getCount()).isEqualTo(1);
-        assertThat(result.moveToFirst()).isTrue();
-        assertThat(result.getString(result.getColumnIndex(PeopleContract.Persons.DISPLAY_NAME)))
-                .isEqualTo("name1");
+        assertThat(result).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        PeopleModels.Person expected =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "name1",
+                        1,
+                        "123456",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        mDirectoryInfo.packageName,
+                        mDirectoryInfo.authority);
+        assertThat(((PeopleModels.PersonQueryResult) result).persons()).containsExactly(expected);
 
         // Verify provider was NOT queried (cache hit)
         assertThat(mMockProvider.queryCount).isEqualTo(0);
@@ -171,19 +179,31 @@ public class SinglePeopleDirectoryQuerierTest {
         mMockProvider.resultCursor = directoryCursor;
 
         // Execute query
-        Cursor result = mQuerier.query(mDirectoryInfo, uri, queryArgs, null);
+        PeopleModels.PeopleQueryResult result =
+                mQuerier.query(mDirectoryInfo, uri, queryArgs, null);
 
         // Verify result
-        assertThat(result).isNotNull();
-        assertThat(result.getCount()).isEqualTo(1);
+        assertThat(result).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        PeopleModels.Person expected =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "name1",
+                        1,
+                        "123456",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        mDirectoryInfo.packageName,
+                        mDirectoryInfo.authority);
+        assertThat(((PeopleModels.PersonQueryResult) result).persons()).containsExactly(expected);
 
         // Verify provider WAS queried
         assertThat(mMockProvider.queryCount).isEqualTo(1);
 
         // Verify correct projection was used
-        assertThat(mMockProvider.lastProjection).isNotNull();
-        assertThat(Arrays.asList(mMockProvider.lastProjection))
-                .isEqualTo(Arrays.asList(projection));
+        assertThat(mMockProvider.lastProjection)
+                .asList()
+                .containsExactlyElementsIn(Arrays.asList(projection))
+                .inOrder();
 
         // Verify it was cached (next call should be cache hit)
         mQuerier.query(mDirectoryInfo, uri, queryArgs, null);
@@ -220,8 +240,8 @@ public class SinglePeopleDirectoryQuerierTest {
             PeopleContract.Persons.PHOTO_URI,
             PeopleContract.Persons.DISPLAY_NAME,
             PeopleContract.Persons.CAPABILITY,
-            PeopleContract.QUERY_ARG_SELECTION_TYPE,
-            PeopleContract.QUERY_ARG_SELECTION_VALUE
+            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+            PeopleContract.QUERY_ARG_SELECTION_TYPE
         };
         MatrixCursor seedCursor = new MatrixCursor(projection);
         seedCursor.addRow(
@@ -230,8 +250,8 @@ public class SinglePeopleDirectoryQuerierTest {
                     "photo1",
                     "name1",
                     1,
-                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
-                    "123456"
+                    "123456",
+                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
         mPeopleDb.cachePersonsQueryResult(mDirectoryInfo.packageName, seedCursor);
 
@@ -254,13 +274,21 @@ public class SinglePeopleDirectoryQuerierTest {
                 });
         mMockProvider.resultCursor = directoryCursor;
 
-        Cursor result = mQuerier.queryForRefresh(mDirectoryInfo, uri, queryArgs, null);
+        PeopleModels.PeopleQueryResult result =
+                mQuerier.queryForRefresh(mDirectoryInfo, uri, queryArgs, null);
 
-        assertThat(result).isNotNull();
-        assertThat(result.getCount()).isEqualTo(1);
-        assertThat(result.moveToFirst()).isTrue();
-        assertThat(result.getString(result.getColumnIndex(PeopleContract.Persons.DISPLAY_NAME)))
-                .isEqualTo("name1_updated");
+        assertThat(result).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        PeopleModels.Person expected =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "name1_updated",
+                        1,
+                        "123456",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        mDirectoryInfo.packageName,
+                        mDirectoryInfo.authority);
+        assertThat(((PeopleModels.PersonQueryResult) result).persons()).containsExactly(expected);
         assertThat(mMockProvider.queryCount).isEqualTo(1);
     }
 
