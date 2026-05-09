@@ -46,6 +46,12 @@ public final class PeopleModels {
         PeopleContract.QUERY_ARG_SELECTION_TYPE
     };
 
+    /** Projection for querying Directories. */
+    public static final String[] DIRECTORY_PROJECTION = {
+        PeopleContract.Directory.DIRECTORY_AUTHORITY,
+        PeopleContract.Directory.PACKAGE_NAME
+    };
+
     /** Represents a Person retrieved from a People Directory. */
     public record Person(
             @NonNull String lookupKey,

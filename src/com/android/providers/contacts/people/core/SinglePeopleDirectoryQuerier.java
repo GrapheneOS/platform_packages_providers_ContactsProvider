@@ -143,16 +143,13 @@ public class SinglePeopleDirectoryQuerier {
     }
 
     private QueryType matchUri(@NonNull Uri uri) {
-        String path = uri.getPath();
-        if (path == null) return null;
-
-        if (path.startsWith("/persons")) {
-            return QueryType.PERSON;
-        } else if (path.startsWith("/groups")) {
-            return QueryType.GROUP;
-        } else {
-            return null;
-        }
+        PeopleProviderUriType type = PeopleProviderUriType.matchUri(uri);
+        if (type == null) return null;
+        return switch (type) {
+            case PERSON -> QueryType.PERSON;
+            case GROUP -> QueryType.GROUP;
+            default -> null;
+        };
     }
 
     /**
