@@ -31,6 +31,8 @@
     <uses-permission android:name="android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS" />
     <!-- Permissions required for persisting jobs across reboots -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Permissions required for dynamically discovering 3P directory apps -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
 
     <permission

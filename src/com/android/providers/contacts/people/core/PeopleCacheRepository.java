@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import com.android.providers.contacts.util.NeededForTesting;
+import com.google.common.annotations.VisibleForTesting;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -67,6 +68,13 @@ public class PeopleCacheRepository {
             sInstance = new PeopleCacheRepository(context.getApplicationContext());
         }
         return sInstance;
+    }
+
+    /** Resets the singleton instance for testing. */
+    @VisibleForTesting
+    @NeededForTesting
+    public static synchronized void resetInstance() {
+        sInstance = null;
     }
 
     private final PeopleCacheAccessor mAccessor;

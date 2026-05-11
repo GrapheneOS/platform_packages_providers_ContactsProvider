@@ -56,6 +56,7 @@ class PeopleDirectoryDbHelper extends SQLiteOpenHelper {
     @NeededForTesting
     PeopleDirectoryDbHelper(Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
+        setWriteAheadLoggingEnabled(true);
     }
 
     @Override
