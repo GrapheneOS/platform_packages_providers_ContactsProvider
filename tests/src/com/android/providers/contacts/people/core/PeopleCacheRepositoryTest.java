@@ -17,6 +17,7 @@ package com.android.providers.contacts.people.core;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -95,8 +96,9 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
                         packageName,
-                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "lookup1")) {
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("lookup1"))))) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -107,7 +109,10 @@ public class PeopleCacheRepositoryTest {
         // Verify query cache (phone)
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
-                        packageName, PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "123456")) {
+                        packageName,
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                Arrays.asList("123456"))))) {
             assertNotNull(c);
             assertEquals(2, c.getCount());
         }
@@ -148,7 +153,10 @@ public class PeopleCacheRepositoryTest {
 
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
-                        packageName, PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "123456")) {
+                        packageName,
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                Arrays.asList("123456"))))) {
             assertNotNull(c);
             assertEquals(2, c.getCount());
             assertTrue(c.moveToFirst());
@@ -198,7 +206,10 @@ public class PeopleCacheRepositoryTest {
 
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
-                        packageName, PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "123456")) {
+                        packageName,
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                Arrays.asList("123456"))))) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -224,10 +235,10 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
                         packageName,
-                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "lookup1")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("lookup1"))))) {
+            assertNull(c);
         }
     }
 
@@ -243,10 +254,10 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
                         packageName,
-                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "lookup1")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("lookup1"))))) {
+            assertNull(c);
         }
     }
 
@@ -264,8 +275,9 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getGroupsFromCache(
                         packageName,
-                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "group1")) {
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("group1"))))) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -311,10 +323,10 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
                         packageName,
-                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "lookup1")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("lookup1"))))) {
+            assertNull(c);
         }
     }
 
@@ -357,15 +369,19 @@ public class PeopleCacheRepositoryTest {
 
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
-                        packageName, PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "123456")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
+                        packageName,
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                Arrays.asList("123456"))))) {
+            assertNull(c);
         }
         try (Cursor c =
                 mPeopleDb.getPersonsFromCache(
-                        packageName, PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "67890")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
+                        packageName,
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                Arrays.asList("67890"))))) {
+            assertNull(c);
         }
     }
 
@@ -382,8 +398,9 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getGroupsFromCache(
                         packageName,
-                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "group1")) {
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("group1"))))) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
         }
@@ -396,10 +413,10 @@ public class PeopleCacheRepositoryTest {
         try (Cursor c =
                 mPeopleDb.getGroupsFromCache(
                         packageName,
-                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                        "group1")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
+                        Arrays.asList(new QueryParam(
+                                PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                Arrays.asList("group1"))))) {
+            assertNull(c);
         }
     }
 }

@@ -19,6 +19,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.provider.PeopleContract;
 import android.provider.PeopleContract.Groups;
 import android.provider.PeopleContract.Persons;
@@ -27,6 +28,7 @@ import android.util.Log;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import com.android.providers.contacts.util.NeededForTesting;
 import com.google.common.annotations.VisibleForTesting;
 import java.util.HashSet;
@@ -258,57 +260,38 @@ public class PeopleCacheRepository {
     }
 
     /**
-     * Retrieves a cursor over cached person records matching a specific query.
+     * Retrieves cached person records associated with the specified package name and query
+     * parameters.
      *
-     * @param packageName The package name associated with the cache entry. Must be non-null.
-     * @param type The type of query. Must be one of the {@code SELECTION_TYPE_*} constants from
-     *     {@link Persons.Query}.
-     * @param value The value to match (e.g., a phone number or lookup key). Must be non-null.
-     * @return A {@link Cursor} over the matching persons, or {@code null} if the query type is not
-     *     supported.
+     * @param packageName The package name of the directory provider. Must be non-null.
+     * @param params The list of query parameters specifying query criteria (e.g., phone, email, or
+     *     lookup keys). Must be non-null.
+     * @return A cursor containing the cached person records, or {@code null} if there are no
+     *     parameters or a cache miss occurs.
      */
     @NeededForTesting
     public @Nullable Cursor getPersonsFromCache(
-            @NonNull String packageName, @NonNull String type, @NonNull String value) {
-        return switch (type) {
-            case Persons.Query.SELECTION_TYPE_LOOKUP_KEY ->
-                    mAccessor.queryPerson(packageName, value);
-            case Persons.Query.SELECTION_TYPE_PHONE ->
-                    mAccessor.queryPersons(packageName, Persons.Query.SELECTION_TYPE_PHONE, value);
-            case Persons.Query.SELECTION_TYPE_EMAIL ->
-                    mAccessor.queryPersons(packageName, Persons.Query.SELECTION_TYPE_EMAIL, value);
-            case Persons.Query.SELECTION_TYPE_GROUP_LOOKUP_KEY ->
-                    mAccessor.queryPersons(
-                            packageName, Persons.Query.SELECTION_TYPE_GROUP_LOOKUP_KEY, value);
-            default -> {
-                if (Log.isLoggable(TAG, Log.ERROR)) {
-                    Log.e(TAG, "Unsupported query type: " + type);
-                }
-                yield null;
-            }
-        };
+            @NonNull String packageName, @NonNull List<QueryParam> params) {
+        // Upstream ensures that params is not empty but checking anyway just in case.
+        if (params.isEmpty()) return null;
+        return mAccessor.queryPersons(packageName, params).orElse(null);
     }
 
     /**
-     * Retrieves a cursor over cached group records matching a specific query.
+     * Retrieves cached group records associated with the specified package name and query
+     * parameters.
      *
-     * @param packageName The package name associated with the cache entry. Must be non-null.
-     * @param type The type of query. Currently only supports {@link
-     *     Groups.Query#SELECTION_TYPE_LOOKUP_KEY}.
-     * @param value The group lookup key. Must be non-null.
-     * @return A {@link Cursor} over the matching groups, or {@code null} if the query type is not
-     *     supported.
+     * @param packageName The package name of the directory provider. Must be non-null.
+     * @param params The list of query parameters specifying query criteria. Must be non-null.
+     * @return A cursor containing the cached group records, or {@code null} if there are no
+     *     parameters or a cache miss occurs.
      */
     @NeededForTesting
     public @Nullable Cursor getGroupsFromCache(
-            @NonNull String packageName, @NonNull String type, @NonNull String value) {
-        if (Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(type)) {
-            return mAccessor.queryGroup(packageName, value);
-        }
-        if (Log.isLoggable(TAG, Log.ERROR)) {
-            Log.e(TAG, "Unsupported query type: " + type);
-        }
-        return null;
+            @NonNull String packageName, @NonNull List<QueryParam> params) {
+        // Upstream ensures that params is not empty but checking anyway just in case.
+        if (params.isEmpty()) return null;
+        return mAccessor.queryGroups(packageName, params).orElse(null);
     }
 
     /**

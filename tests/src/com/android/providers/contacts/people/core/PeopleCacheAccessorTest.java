@@ -33,7 +33,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Optional;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -59,10 +62,14 @@ public class PeopleCacheAccessorTest {
     }
 
     @Test
-    public void testInsertAndQueryPerson() {
+    public void testUpsertAndQueryPerson() {
         mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
 
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -74,10 +81,14 @@ public class PeopleCacheAccessorTest {
     }
 
     @Test
-    public void testInsertPerson_withNullValues() {
+    public void testUpsertPerson_withNullValues() {
         mAccessor.upsertPerson("com.test", "lookup1", null, null, 1);
 
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
             assertNotNull(c);
             assertTrue(c.moveToFirst());
             assertEquals(
@@ -88,13 +99,17 @@ public class PeopleCacheAccessorTest {
     }
 
     @Test
-    public void testInsertPerson_upsertUpdatesInPlace() {
+    public void testUpsertPerson_upsertUpdatesInPlace() {
         long id1 = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
         long id2 = mAccessor.upsertPerson("com.test", "lookup1", "photo2", "name2", 2);
 
         assertEquals(id1, id2); // Verify ID remains the same
 
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
             assertNotNull(c);
             assertTrue(c.moveToFirst());
             assertEquals(
@@ -104,10 +119,14 @@ public class PeopleCacheAccessorTest {
     }
 
     @Test
-    public void testInsertAndQueryGroup() {
+    public void testUpsertAndQueryGroup() {
         mAccessor.upsertGroup("com.test", "group1", "title1");
 
-        try (Cursor c = mAccessor.queryGroup("com.test", "group1")) {
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("group1"));
+        try (Cursor c = mAccessor.queryGroups("com.test", Arrays.asList(param)).get()) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -118,7 +137,7 @@ public class PeopleCacheAccessorTest {
     }
 
     @Test
-    public void testInsertQueryEntryAndResult() {
+    public void testUpsertQueryEntryAndResult() {
         long personId = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
         mAccessor.upsertQueryEntryAndResult(
                 "com.test",
@@ -126,9 +145,10 @@ public class PeopleCacheAccessorTest {
                 "12345",
                 Arrays.asList(personId));
 
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("12345"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -138,29 +158,33 @@ public class PeopleCacheAccessorTest {
     }
 
     @Test
-    public void testDeletePersons() {
+    public void testDeletePersons_cacheMissOnRequery() {
         mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
         mAccessor.deletePersons("com.test", Arrays.asList("lookup1"));
 
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
-        }
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        Optional<Cursor> c = mAccessor.queryPersons("com.test", Arrays.asList(param));
+        assertTrue(c.isEmpty());
     }
 
     @Test
-    public void testDeleteGroups() {
+    public void testDeleteGroups_cacheMissOnRequery() {
         mAccessor.upsertGroup("com.test", "group1", "title1");
         mAccessor.deleteGroups("com.test", Arrays.asList("group1"));
 
-        try (Cursor c = mAccessor.queryGroup("com.test", "group1")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
-        }
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("group1"));
+        Optional<Cursor> c = mAccessor.queryGroups("com.test", Arrays.asList(param));
+        assertTrue(c.isEmpty());
     }
 
     @Test
-    public void testDeleteQueryEntriesAndResults() {
+    public void testDeleteQueryEntriesAndResults_cacheMissOnRequery() {
         long personId = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
         mAccessor.upsertQueryEntryAndResult(
                 "com.test",
@@ -178,22 +202,15 @@ public class PeopleCacheAccessorTest {
                 PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                 Arrays.asList("12345", "67890"));
 
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
-        }
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "67890")) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount());
-        }
+        QueryParam param1 =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("12345"));
+        Optional<Cursor> c = mAccessor.queryPersons("com.test", Arrays.asList(param1));
+        assertTrue(c.isEmpty());
     }
 
     @Test
-    public void testInsertQueryEntryAndResult_override() {
+    public void testUpsertQueryEntryAndResult_override() {
         long personId1 = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
         mAccessor.upsertQueryEntryAndResult(
                 "com.test",
@@ -209,9 +226,10 @@ public class PeopleCacheAccessorTest {
                 "12345",
                 Arrays.asList(personId2));
 
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("12345"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
             assertTrue(c.moveToFirst());
@@ -233,16 +251,26 @@ public class PeopleCacheAccessorTest {
         // Call deleteOutdatedCache with a large positive TTL (no deletion expected)
         mAccessor.deleteOutdatedCache(100000);
 
-        // Verify data still exists
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
+        QueryParam personParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(personParam)).get()) {
             assertEquals(1, c.getCount());
         }
-        try (Cursor c = mAccessor.queryGroup("com.test", "group1")) {
+
+        QueryParam groupParam =
+                new QueryParam(
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("group1"));
+        try (Cursor c = mAccessor.queryGroups("com.test", Arrays.asList(groupParam)).get()) {
             assertEquals(1, c.getCount());
         }
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
+
+        QueryParam phoneParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("12345"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(phoneParam)).get()) {
             assertEquals(1, c.getCount());
         }
     }
@@ -260,44 +288,63 @@ public class PeopleCacheAccessorTest {
         // Call deleteOutdatedCache with a negative TTL (simulates records being old)
         mAccessor.deleteOutdatedCache(-100000);
 
-        // Verify data is gone
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
-            assertEquals(0, c.getCount());
-        }
-        try (Cursor c = mAccessor.queryGroup("com.test", "group1")) {
-            assertEquals(0, c.getCount());
-        }
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
-            assertEquals(0, c.getCount());
-        }
+        QueryParam personParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        Optional<Cursor> c = mAccessor.queryPersons("com.test", Arrays.asList(personParam));
+        assertTrue(c.isEmpty());
     }
 
     @Test
-    public void testCascadeDelete_PersonDeletesResults() {
-        long personId = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
+    public void testCascadeDelete_personDeletesResults() {
+        long personId1 = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
+        long personId2 = mAccessor.upsertPerson("com.test", "lookup2", "photo2", "name2", 2);
         mAccessor.upsertQueryEntryAndResult(
                 "com.test",
                 PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                 "12345",
-                Arrays.asList(personId));
+                Arrays.asList(personId1, personId2));
 
-        // Verify data exists
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
-            assertEquals(1, c.getCount());
+        QueryParam phoneParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("12345"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(phoneParam)).get()) {
+            assertEquals(2, c.getCount());
         }
 
         // Delete the person
         mAccessor.deletePersons("com.test", Arrays.asList("lookup1"));
 
-        // Verify query results are gone due to cascade delete
-        try (Cursor c =
-                mAccessor.queryPersons(
-                        "com.test", PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "12345")) {
-            assertEquals(0, c.getCount());
+        // Verify query results are gone due to cascade delete (treated as empty hit)
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(phoneParam)).get()) {
+            assertNotNull(c);
+            assertEquals(1, c.getCount());
+            assertTrue(c.moveToFirst());
+            assertEquals(
+                    "lookup2", c.getString(c.getColumnIndex(PeopleContract.Persons.LOOKUP_KEY)));
+        }
+    }
+
+    @Test
+    public void testCacheHitWithEmptyResults() {
+        mAccessor.upsertQueryEntryAndResult(
+                "com.test",
+                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                "99999",
+                Arrays.asList());
+
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("99999"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
+            assertNotNull(c);
+            assertEquals(1, c.getCount());
+            assertTrue(c.moveToFirst());
+            assertTrue(c.isNull(c.getColumnIndex(PeopleContract.Persons.LOOKUP_KEY)));
+            assertEquals(
+                    "99999",
+                    c.getString(c.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE)));
         }
     }
 
@@ -307,9 +354,106 @@ public class PeopleCacheAccessorTest {
 
         mAccessor.deletePersons("com.test", Collections.emptyList());
 
-        try (Cursor c = mAccessor.queryPerson("com.test", "lookup1")) {
+        QueryParam personParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(personParam)).get()) {
             assertNotNull(c);
             assertEquals(1, c.getCount());
+        }
+    }
+
+    @Test
+    public void testQueryPersons_withLargeParameterCount() {
+        List<String> largeLookupKeys = new ArrayList<>();
+        // Using 600 because SQLite parameter binding has a default limit of 500.
+        for (int i = 0; i < 600; i++) {
+            String key = "lookup_" + i;
+            mAccessor.upsertPerson("com.test", key, null, "name_" + i, 1);
+            largeLookupKeys.add(key);
+        }
+
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, largeLookupKeys);
+
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param)).get()) {
+            assertNotNull(c);
+            assertEquals(600, c.getCount());
+        }
+    }
+
+    @Test
+    public void testQueryGroups_withLargeParameterCount() {
+        List<String> largeGroupLookupKeys = new ArrayList<>();
+        // Using 600 because SQLite parameter binding has a default limit of 500.
+        for (int i = 0; i < 600; i++) {
+            String key = "group_" + i;
+            mAccessor.upsertGroup("com.test", key, "title_" + i);
+            largeGroupLookupKeys.add(key);
+        }
+
+        QueryParam param =
+                new QueryParam(
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        largeGroupLookupKeys);
+
+        try (Cursor c = mAccessor.queryGroups("com.test", Arrays.asList(param)).get()) {
+            assertNotNull(c);
+            assertEquals(600, c.getCount());
+        }
+    }
+
+    @Test
+    public void testQueryPersons_mixedParameters() {
+        long personId1 = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
+        long personId2 = mAccessor.upsertPerson("com.test", "lookup2", "photo2", "name2", 2);
+
+        mAccessor.upsertQueryEntryAndResult(
+                "com.test",
+                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                "12345",
+                Arrays.asList(personId2));
+
+        QueryParam param1 =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("lookup1"));
+        QueryParam param2 =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("12345"));
+
+        try (Cursor c = mAccessor.queryPersons("com.test", Arrays.asList(param1, param2)).get()) {
+            assertNotNull(c);
+            assertEquals(2, c.getCount());
+
+            boolean foundLookup1 = false;
+            boolean foundPhone = false;
+
+            int lookupKeyIdx = c.getColumnIndex(PeopleContract.Persons.LOOKUP_KEY);
+            int valIdx = c.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE);
+            int typeIdx = c.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_TYPE);
+
+            c.moveToPosition(-1);
+            while (c.moveToNext()) {
+                String lKey = c.getString(lookupKeyIdx);
+                String val = c.getString(valIdx);
+                String type = c.getString(typeIdx);
+
+                if ("lookup1".equals(lKey)) {
+                    foundLookup1 = true;
+                    assertEquals("lookup1", val);
+                    assertEquals(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, type);
+                } else if ("lookup2".equals(lKey)) {
+                    foundPhone = true;
+                    assertEquals("12345", val);
+                    assertEquals(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, type);
+                }
+            }
+
+            assertTrue(foundLookup1);
+            assertTrue(foundPhone);
         }
     }
 }

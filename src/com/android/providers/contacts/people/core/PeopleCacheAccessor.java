@@ -19,6 +19,8 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.ContentValues;
 import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.database.MergeCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 import android.provider.PeopleContract;
@@ -33,9 +35,15 @@ import com.android.providers.contacts.people.core.PeopleCacheDbHelper.PersonQuer
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Accessor for the caching layer of People Directory query results.
@@ -51,6 +59,126 @@ import java.util.Objects;
 public class PeopleCacheAccessor {
     private static final String TAG = "PeopleCacheAccessor";
     private static final int SQLITE_MAX_PARAMS = 500;
+
+    private static final String[] PERSON_PROJECTION = {
+        PeopleContract.Persons.LOOKUP_KEY,
+        PeopleContract.Persons.PHOTO_URI,
+        PeopleContract.Persons.DISPLAY_NAME,
+        PeopleContract.Persons.CAPABILITY,
+        PeopleContract.QUERY_ARG_SELECTION_VALUE,
+        PeopleContract.QUERY_ARG_SELECTION_TYPE
+    };
+    private static final String[] GROUP_PROJECTION = {
+        PeopleContract.Groups.LOOKUP_KEY,
+        PeopleContract.Groups.DISPLAY_NAME,
+        PeopleContract.QUERY_ARG_SELECTION_VALUE,
+        PeopleContract.QUERY_ARG_SELECTION_TYPE
+    };
+
+    // SQL Query Templates to simplify string building and improve readability
+    private static final String PERSON_JOIN_QUERY_BASE =
+            """
+            SELECT p.%s AS %s,
+                   p.%s AS %s,
+                   p.%s AS %s,
+                   p.%s AS %s,
+                   q.%s AS "%s",
+                   q.%s AS "%s"
+            FROM %s q
+            LEFT JOIN %s qr
+              ON q.%s = qr.%s
+            LEFT JOIN %s p
+              ON qr.%s = p.%s
+            WHERE q.%s = ?
+              AND (p.%s = ? OR p.%s IS NULL)
+              AND (%%s)\
+            """
+                    .formatted(
+                            // SELECT columns
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            Persons.LOOKUP_KEY,
+                            PersonEntry.COLUMN_NAME_PHOTO_URI,
+                            Persons.PHOTO_URI,
+                            PersonEntry.COLUMN_NAME_DISPLAY_NAME,
+                            Persons.DISPLAY_NAME,
+                            PersonEntry.COLUMN_NAME_CAPABILITY,
+                            Persons.CAPABILITY,
+                            PersonQueryEntry.COLUMN_NAME_QUERY_VALUE,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            // FROM / JOIN tables
+                            PersonQueryEntry.TABLE_NAME,
+                            PersonQueryResultEntry.TABLE_NAME,
+                            PersonQueryEntry._ID,
+                            PersonQueryResultEntry.COLUMN_NAME_QUERY_ID,
+                            PersonEntry.TABLE_NAME,
+                            PersonQueryResultEntry.COLUMN_NAME_PERSON_ID,
+                            PersonEntry._ID,
+                            // WHERE conditions
+                            PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PersonEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PersonEntry.COLUMN_NAME_PACKAGE_NAME);
+
+    private static final String PERSON_QUERY_CONDITION_TEMPLATE =
+            "(q.%s = ? AND q.%s IN (%%s))"
+                    .formatted(
+                            PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
+                            PersonQueryEntry.COLUMN_NAME_QUERY_VALUE);
+
+    private static final String PERSON_DIRECT_QUERY_BASE =
+            """
+            SELECT p.%s AS %s,
+                   p.%s AS %s,
+                   p.%s AS %s,
+                   p.%s AS %s,
+                   p.%s AS "%s",
+                   "%s" AS "%s"
+            FROM %s p
+            WHERE p.%s = ?
+              AND p.%s IN (%%s)\
+            """
+                    .formatted(
+                            // SELECT columns
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            Persons.LOOKUP_KEY,
+                            PersonEntry.COLUMN_NAME_PHOTO_URI,
+                            Persons.PHOTO_URI,
+                            PersonEntry.COLUMN_NAME_DISPLAY_NAME,
+                            Persons.DISPLAY_NAME,
+                            PersonEntry.COLUMN_NAME_CAPABILITY,
+                            Persons.CAPABILITY,
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            // FROM
+                            PersonEntry.TABLE_NAME,
+                            // WHERE conditions
+                            PersonEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY);
+
+    private static final String GROUP_QUERY_BASE =
+            """
+            SELECT %s AS %s,
+                   %s AS %s,
+                   %s AS "%s",
+                   ? AS "%s"
+            FROM %s
+            WHERE %s = ?
+              AND %s IN (%%s)\
+            """
+                    .formatted(
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            PeopleContract.Groups.LOOKUP_KEY,
+                            GroupEntry.COLUMN_NAME_TITLE,
+                            PeopleContract.Groups.DISPLAY_NAME,
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            GroupEntry.TABLE_NAME,
+                            GroupEntry.COLUMN_NAME_PACKAGE_NAME,
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY);
 
     private final PeopleCacheDbHelper mDbHelper;
 
@@ -244,153 +372,6 @@ public class PeopleCacheAccessor {
 
         mInsertGroupStatement.bindLong(4, System.currentTimeMillis());
         mInsertGroupStatement.executeInsert();
-    }
-
-    /**
-     * Returns a readable cursor for a person matching their lookup key.
-     *
-     * @param packageName The package name associated with the cache entry. Must be non-null.
-     * @param lookupKey The lookup key to search for. Must be non-null.
-     * @return A {@link Cursor} over the matching person.
-     */
-    @NeededForTesting
-    public @Nullable Cursor queryPerson(@NonNull String packageName, @NonNull String lookupKey) {
-        SQLiteDatabase db = mDbHelper.getReadableDatabase();
-        String query =
-                "SELECT "
-                        + PersonEntry.COLUMN_NAME_LOOKUP_KEY
-                        + " AS "
-                        + Persons.LOOKUP_KEY
-                        + ", "
-                        + PersonEntry.COLUMN_NAME_PHOTO_URI
-                        + " AS "
-                        + Persons.PHOTO_URI
-                        + ", "
-                        + PersonEntry.COLUMN_NAME_DISPLAY_NAME
-                        + " AS "
-                        + Persons.DISPLAY_NAME
-                        + ", "
-                        + PersonEntry.COLUMN_NAME_CAPABILITY
-                        + " AS "
-                        + Persons.CAPABILITY
-                        + ", "
-                        + PersonEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " AS "
-                        + PeopleContract.Directory.PACKAGE_NAME
-                        + " FROM "
-                        + PersonEntry.TABLE_NAME
-                        + " WHERE "
-                        + PersonEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " = ? AND "
-                        + PersonEntry.COLUMN_NAME_LOOKUP_KEY
-                        + " = ?";
-        String[] selectionArgs = {packageName, lookupKey};
-        return db.rawQuery(query, selectionArgs);
-    }
-
-    /**
-     * Returns a readable cursor for a group matching their group lookup key.
-     *
-     * @param packageName The package name associated with the cache entry. Must be non-null.
-     * @param groupLookupKey The group lookup key to search for. Must be non-null.
-     * @return A {@link Cursor} over the matching group.
-     */
-    @NeededForTesting
-    public @Nullable Cursor queryGroup(
-            @NonNull String packageName, @NonNull String groupLookupKey) {
-        SQLiteDatabase db = mDbHelper.getReadableDatabase();
-        String query =
-                "SELECT "
-                        + GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY
-                        + " AS "
-                        + Groups.LOOKUP_KEY
-                        + ", "
-                        + GroupEntry.COLUMN_NAME_TITLE
-                        + " AS "
-                        + Groups.DISPLAY_NAME
-                        + ", "
-                        + GroupEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " AS "
-                        + PeopleContract.Directory.PACKAGE_NAME
-                        + " FROM "
-                        + GroupEntry.TABLE_NAME
-                        + " WHERE "
-                        + GroupEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " = ? AND "
-                        + GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY
-                        + " = ?";
-        String[] selectionArgs = {packageName, groupLookupKey};
-        return db.rawQuery(query, selectionArgs);
-    }
-
-    /**
-     * Returns a cursor for persons mapped to a specific query value (e.g., phone, email, or group).
-     *
-     * @param packageName The package name associated with the cache entry. Must be non-null.
-     * @param queryType The type of query, one of the values in {@link
-     *     Persons.Query.SELECTION_TYPE_PHONE}, {@link Persons.Query.SELECTION_TYPE_EMAIL}, or
-     *     {@link Persons.Query.SELECTION_TYPE_GROUP}. Must be non-null.
-     * @param queryValue The value searched for. Must be non-null.
-     * @return A {@link Cursor} over the matching persons.
-     */
-    @NeededForTesting
-    public @Nullable Cursor queryPersons(
-            @NonNull String packageName, @NonNull String queryType, @NonNull String queryValue) {
-        SQLiteDatabase db = mDbHelper.getReadableDatabase();
-
-        String query =
-                "SELECT p."
-                        + PersonEntry.COLUMN_NAME_LOOKUP_KEY
-                        + " AS "
-                        + Persons.LOOKUP_KEY
-                        + ", p."
-                        + PersonEntry.COLUMN_NAME_PHOTO_URI
-                        + " AS "
-                        + Persons.PHOTO_URI
-                        + ", p."
-                        + PersonEntry.COLUMN_NAME_DISPLAY_NAME
-                        + " AS "
-                        + Persons.DISPLAY_NAME
-                        + ", p."
-                        + PersonEntry.COLUMN_NAME_CAPABILITY
-                        + " AS "
-                        + Persons.CAPABILITY
-                        + ", p."
-                        + PersonEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " AS "
-                        + PeopleContract.Directory.PACKAGE_NAME
-                        + " FROM "
-                        + PersonEntry.TABLE_NAME
-                        + " p "
-                        + "JOIN "
-                        + PersonQueryResultEntry.TABLE_NAME
-                        + " qr ON p."
-                        + PersonEntry._ID
-                        + " = qr."
-                        + PersonQueryResultEntry.COLUMN_NAME_PERSON_ID
-                        + " "
-                        + "JOIN "
-                        + PersonQueryEntry.TABLE_NAME
-                        + " q ON qr."
-                        + PersonQueryResultEntry.COLUMN_NAME_QUERY_ID
-                        + " = q."
-                        + PersonQueryEntry._ID
-                        + " "
-                        + "WHERE q."
-                        + PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " = ? "
-                        + "AND q."
-                        + PersonQueryEntry.COLUMN_NAME_QUERY_TYPE
-                        + " = ? "
-                        + "AND q."
-                        + PersonQueryEntry.COLUMN_NAME_QUERY_VALUE
-                        + " = ? "
-                        + "AND p."
-                        + PersonEntry.COLUMN_NAME_PACKAGE_NAME
-                        + " = ?";
-
-        String[] args = {packageName, queryType, queryValue, packageName};
-        return db.rawQuery(query, args);
     }
 
     /**
@@ -602,6 +583,215 @@ public class PeopleCacheAccessor {
         }
     }
 
+    /**
+     * Queries person records from the cache layer based on a list of parameters. Handles large
+     * parameter collections by internally chunking and aggregating sub-queries.
+     *
+     * <p>The returned cursor should NOT be directly passed on as Ring Provider results. Further
+     * processing is required to ensure that the returned cursor is closed properly, in order to
+     * avoid keeping too many cursors open.
+     *
+     * <p>The returned cursor will contain the columns specified in {@link #PERSON_PROJECTION}. It
+     * may contain rows with empty or null person profile information (e.g., null lookup key) and
+     * these rows should have valid {@link PeopleContract.Persons.Query#QUERY_ARG_SELECTION_VALUE}
+     * and {@link PeopleContract.Persons.Query#QUERY_ARG_SELECTION_TYPE} columns, which signifies a
+     * cache hit for an empty list of matching records. For optimization, these rows are not
+     * stripped, since this cursor is NOT intended to be passed on as Ring Provider results.
+     *
+     * @param packageName The package name of the directory provider. Must be non-null.
+     * @param params The list of query parameters specifying selection types and lookup criteria.
+     * @return An Optional containing a cursor pointing to matching person records. An empty
+     *     Optional signifies a cache miss.
+     */
+    @NeededForTesting
+    public @NonNull Optional<Cursor> queryPersons(
+            @NonNull String packageName, @NonNull List<QueryParam> params) {
+        if (params.isEmpty()) {
+            return Optional.of(new MatrixCursor(PERSON_PROJECTION));
+        }
+
+        List<List<QueryParam>> chunks =
+                PeopleCacheBatchHelper.chunkParams(params, SQLITE_MAX_PARAMS);
+        List<Cursor> componentCursors = new ArrayList<>();
+        try {
+            chunks.forEach(chunk -> componentCursors.add(queryPersonsBatch(packageName, chunk)));
+            Cursor rawMerged = new MergeCursor(componentCursors.toArray(new Cursor[0]));
+
+            if (!validatePersonCacheResults(rawMerged, params)) {
+                rawMerged.close();
+                return Optional.empty();
+            }
+
+            return Optional.of(rawMerged);
+        } catch (Exception e) {
+            for (Cursor opened : componentCursors) {
+                opened.close();
+            }
+            throw e;
+        }
+    }
+
+    private @NonNull Cursor queryPersonsBatch(
+            @NonNull String packageName, @NonNull List<QueryParam> paramChunk) {
+        List<String> bindArgs = new ArrayList<>();
+        String finalSql = buildPersonQuerySql(packageName, paramChunk, bindArgs);
+        if (finalSql == null || finalSql.isEmpty()) {
+            return new MatrixCursor(PERSON_PROJECTION);
+        }
+        SQLiteDatabase db = mDbHelper.getReadableDatabase();
+        return db.rawQuery(finalSql, bindArgs.toArray(new String[0]));
+    }
+
+    /**
+     * Builds the SQL string to query persons from the cache.
+     *
+     * <p>Note: If any entries in {@code params} have an empty {@code values()} list, this function
+     * will either return a malformed SQL string containing an empty "IN ()" syntax error (for
+     * standard phone/email types) or return {@code null} (if all params are lookup keys with empty
+     * values). Therefore, callers should handle this case to avoid runtime errors.
+     */
+    private @Nullable String buildPersonQuerySql(
+            @NonNull String packageName,
+            @NonNull List<QueryParam> params,
+            @NonNull List<String> bindArgs) {
+
+        // Pick up the "lookup_key" queries in a separate list because they are queried directly
+        // from persons table, while the other queries are queried from the person_queries table.
+        List<String> lookupKeys = new ArrayList<>();
+        List<QueryParam> joinedTablesQueryParams = new ArrayList<>();
+        for (QueryParam param : params) {
+            if (PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY.equals(param.type())) {
+                lookupKeys.addAll(param.values());
+            } else {
+                joinedTablesQueryParams.add(param);
+            }
+        }
+
+        StringBuilder joinedTablesSql = new StringBuilder();
+        if (!joinedTablesQueryParams.isEmpty()) {
+            StringBuilder conditionsListSql = new StringBuilder();
+            for (int i = 0; i < joinedTablesQueryParams.size(); i++) {
+                QueryParam param = joinedTablesQueryParams.get(i);
+                if (i > 0) conditionsListSql.append(" OR ");
+                String placeholders =
+                        String.join(",", Collections.nCopies(param.values().size(), "?"));
+                conditionsListSql.append(PERSON_QUERY_CONDITION_TEMPLATE.formatted(placeholders));
+            }
+
+            joinedTablesSql.append(PERSON_JOIN_QUERY_BASE.formatted(conditionsListSql.toString()));
+
+            bindArgs.add(packageName);
+            bindArgs.add(packageName);
+            for (QueryParam param : joinedTablesQueryParams) {
+                bindArgs.add(param.type());
+                bindArgs.addAll(param.values());
+            }
+        }
+
+        StringBuilder personsTableSql = new StringBuilder();
+        if (!lookupKeys.isEmpty()) {
+            String placeholders = String.join(",", Collections.nCopies(lookupKeys.size(), "?"));
+            personsTableSql.append(PERSON_DIRECT_QUERY_BASE.formatted(placeholders));
+
+            bindArgs.add(packageName);
+            bindArgs.addAll(lookupKeys);
+        }
+
+        if (joinedTablesSql.length() > 0 && personsTableSql.length() > 0) {
+            return joinedTablesSql.toString() + " UNION ALL " + personsTableSql.toString();
+        } else if (joinedTablesSql.length() > 0) {
+            return joinedTablesSql.toString();
+        } else if (personsTableSql.length() > 0) {
+            return personsTableSql.toString();
+        } else {
+            return null;
+        }
+    }
+
+    /**
+     * Queries group records from the cache layer based on a list of parameters. Handles large
+     * parameter collections by internally chunking and aggregating sub-queries.
+     *
+     * <p>The returned cursor should NOT be directly passed on as Ring Provider results. Further
+     * processing is required to ensure that the returned cursor is closed properly, in order to
+     * avoid keeping too many cursors open.
+     *
+     * <p>The returned cursor will contain the columns specified in {@link #GROUP_PROJECTION}.
+     *
+     * @param packageName The package name of the directory provider. Must be non-null.
+     * @param params The list of query parameters specifying lookup group criteria.
+     * @return An Optional containing a cursor pointing to matching group records. An empty Optional
+     *     signifies a cache miss.
+     */
+    @NeededForTesting
+    public @NonNull Optional<Cursor> queryGroups(
+            @NonNull String packageName, @NonNull List<QueryParam> params) {
+        if (params.isEmpty()) {
+            return Optional.of(new MatrixCursor(GROUP_PROJECTION));
+        }
+
+        List<List<QueryParam>> chunks =
+                PeopleCacheBatchHelper.chunkParams(params, SQLITE_MAX_PARAMS);
+        List<Cursor> componentCursors = new ArrayList<>();
+        try {
+            chunks.forEach(chunk -> componentCursors.add(queryGroupsBatch(packageName, chunk)));
+
+            Cursor rawMerged = new MergeCursor(componentCursors.toArray(new Cursor[0]));
+            if (!validateGroupCacheResults(rawMerged, params)) {
+                rawMerged.close();
+                return Optional.empty();
+            }
+
+            return Optional.of(rawMerged);
+        } catch (Exception e) {
+            for (Cursor opened : componentCursors) {
+                opened.close();
+            }
+            throw e;
+        }
+    }
+
+    private @NonNull Cursor queryGroupsBatch(
+            @NonNull String packageName, @NonNull List<QueryParam> paramChunk) {
+        List<String> bindArgs = new ArrayList<>();
+        String sql = buildGroupQuerySql(packageName, paramChunk, bindArgs);
+        if (sql == null || sql.isEmpty()) {
+            return new MatrixCursor(GROUP_PROJECTION);
+        }
+
+        SQLiteDatabase db = mDbHelper.getReadableDatabase();
+        return db.rawQuery(sql, bindArgs.toArray(new String[0]));
+    }
+
+    /**
+     * Builds the SQL string to query groups from the cache.
+     *
+     * <p>Note: If all aggregated lookup keys from {@code params} are empty, this method returns
+     * {@code null}.
+     */
+    private @Nullable String buildGroupQuerySql(
+            @NonNull String packageName,
+            @NonNull List<QueryParam> params,
+            @NonNull List<String> bindArgs) {
+        List<String> groupLookupKeys = new ArrayList<>();
+        for (QueryParam param : params) {
+            groupLookupKeys.addAll(param.values());
+        }
+
+        if (groupLookupKeys.isEmpty()) {
+            return null;
+        }
+
+        String placeholders = String.join(",", Collections.nCopies(groupLookupKeys.size(), "?"));
+        String sql = GROUP_QUERY_BASE.formatted(placeholders);
+
+        bindArgs.add(PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY);
+        bindArgs.add(packageName);
+        bindArgs.addAll(groupLookupKeys);
+
+        return sql;
+    }
+
     /** Closes the pre-compiled statements to prevent low-level memory leaks. */
     @NeededForTesting
     public synchronized void close() {
@@ -610,5 +800,58 @@ public class PeopleCacheAccessor {
         if (mInsertQueryMetadataStatement != null) mInsertQueryMetadataStatement.close();
         if (mInsertQueryResultStatement != null) mInsertQueryResultStatement.close();
         if (mQueryPersonIdStatement != null) mQueryPersonIdStatement.close();
+    }
+
+    private boolean validatePersonCacheResults(
+            @NonNull Cursor cursor, @NonNull List<QueryParam> params) {
+        record Selection(String type, String value) {}
+
+        int valIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE);
+        int typeIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_TYPE);
+
+        Set<Selection> foundSelections = new HashSet<>();
+        int initialPos = cursor.getPosition();
+        cursor.moveToPosition(-1);
+        while (cursor.moveToNext()) {
+            if (valIdx != -1
+                    && typeIdx != -1
+                    && !cursor.isNull(valIdx)
+                    && !cursor.isNull(typeIdx)) {
+                foundSelections.add(
+                        new Selection(cursor.getString(typeIdx), cursor.getString(valIdx)));
+            }
+        }
+        cursor.moveToPosition(initialPos);
+
+        Set<Selection> requestedSelections =
+                params.stream()
+                        .flatMap(p -> p.values().stream().map(val -> new Selection(p.type(), val)))
+                        .collect(Collectors.toSet());
+
+        return foundSelections.containsAll(requestedSelections);
+    }
+
+    private boolean validateGroupCacheResults(
+            @NonNull Cursor cursor, @NonNull List<QueryParam> params) {
+        // We could use a similar implementation as the "person" validatePersonCacheResults, but
+        // this simpler approach is easier because lookup keys are the only query mechanism for
+        // groups.
+        int keyIdx = cursor.getColumnIndex(PeopleContract.Groups.LOOKUP_KEY);
+
+        Set<String> foundKeys = new HashSet<>();
+        int initialPos = cursor.getPosition();
+        cursor.moveToPosition(-1);
+        while (cursor.moveToNext()) {
+            if (keyIdx != -1 && !cursor.isNull(keyIdx)) {
+                foundKeys.add(cursor.getString(keyIdx));
+            }
+        }
+        cursor.moveToPosition(initialPos);
+
+        Set<String> requestedKeys = new HashSet<>();
+        for (QueryParam param : params) {
+            requestedKeys.addAll(param.values());
+        }
+        return foundKeys.containsAll(requestedKeys);
     }
 }

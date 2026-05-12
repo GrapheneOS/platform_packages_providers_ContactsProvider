@@ -20,6 +20,7 @@ import android.annotation.Nullable;
 import android.content.Context;
 
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
@@ -48,8 +49,9 @@ public class SinglePeopleDirectoryQuerier {
     private enum QueryType {
         PERSON(PeopleModels.PERSON_PROJECTION) {
             @Override
-            Cursor getFromCache(PeopleCacheRepository repo, String pkg, String type, String val) {
-                return repo.getPersonsFromCache(pkg, type, val);
+            Cursor getFromCache(
+                    PeopleCacheRepository repo, String pkg, List<QueryParam> queryParams) {
+                return repo.getPersonsFromCache(pkg, queryParams);
             }
 
             @Override
@@ -72,8 +74,9 @@ public class SinglePeopleDirectoryQuerier {
         },
         GROUP(PeopleModels.GROUP_PROJECTION) {
             @Override
-            Cursor getFromCache(PeopleCacheRepository repo, String pkg, String type, String val) {
-                return repo.getGroupsFromCache(pkg, type, val);
+            Cursor getFromCache(
+                    PeopleCacheRepository repo, String pkg, List<QueryParam> queryParams) {
+                return repo.getGroupsFromCache(pkg, queryParams);
             }
 
             @Override
@@ -99,7 +102,7 @@ public class SinglePeopleDirectoryQuerier {
         }
 
         abstract Cursor getFromCache(
-                PeopleCacheRepository repo, String pkg, String type, String val);
+                PeopleCacheRepository repo, String pkg, List<QueryParam> queryParams);
 
         abstract void cacheResult(PeopleCacheRepository repo, String pkg, Cursor cursor);
 
@@ -175,38 +178,20 @@ public class SinglePeopleDirectoryQuerier {
         }
         type.validateQueryArgs(queryArgs);
 
-        List<Cursor> cachedCursors = queryCached(directory, uri, queryArgs, type);
-        if (cachedCursors != null) {
+        Cursor cachedCursor = queryCached(directory, uri, queryArgs, type);
+        if (cachedCursor != null) {
             try {
                 if (type == QueryType.PERSON) {
-                    List<PeopleModels.Person> allPersons =
-                            cachedCursors.stream()
-                                    .flatMap(
-                                            c ->
-                                                    PeopleModels.cursorToPersons(
-                                                            c,
-                                                            directory.packageName,
-                                                            directory.authority)
-                                                            .stream())
-                                    .collect(java.util.stream.Collectors.toList());
-                    return new PeopleModels.PersonQueryResult(allPersons);
+                    return new PeopleModels.PersonQueryResult(
+                            PeopleModels.cursorToPersons(
+                                    cachedCursor, directory.packageName, directory.authority));
                 } else {
-                    List<PeopleModels.Group> allGroups =
-                            cachedCursors.stream()
-                                    .flatMap(
-                                            c ->
-                                                    PeopleModels.cursorToGroups(
-                                                            c,
-                                                            directory.packageName,
-                                                            directory.authority)
-                                                            .stream())
-                                    .collect(java.util.stream.Collectors.toList());
-                    return new PeopleModels.GroupQueryResult(allGroups);
+                    return new PeopleModels.GroupQueryResult(
+                            PeopleModels.cursorToGroups(
+                                    cachedCursor, directory.packageName, directory.authority));
                 }
             } finally {
-                for (Cursor c : cachedCursors) {
-                    c.close();
-                }
+                cachedCursor.close();
             }
         }
 
@@ -259,7 +244,7 @@ public class SinglePeopleDirectoryQuerier {
         }
 
         for (QueryParam param : unpackedQueries) {
-            type.evict(mCacheRepository, directory.packageName, param.type, param.values);
+            type.evict(mCacheRepository, directory.packageName, param.type(), param.values());
         }
         return queryUncached(directory, uri, queryArgs, cancellationSignal, type);
     }
@@ -297,7 +282,7 @@ public class SinglePeopleDirectoryQuerier {
     }
 
     @Nullable
-    private List<Cursor> queryCached(
+    private Cursor queryCached(
             @NonNull PeopleDirectoryInfo directory,
             @NonNull Uri uri,
             @Nullable Bundle queryArgs,
@@ -312,33 +297,10 @@ public class SinglePeopleDirectoryQuerier {
                             + directory.authority
                             + ", "
                             + uri);
-            // Returning empty list to indicate empty valid result (not cache miss)
-            return new ArrayList<>();
+            // Return an empty cursor to mean empty valid result.
+            return new MatrixCursor(type.getProjections());
         }
-
-        List<Cursor> cachedCursors = new ArrayList<>();
-        for (QueryParam param : unpackedQueries) {
-            for (String value : param.values) {
-                Cursor cached =
-                        type.getFromCache(
-                                mCacheRepository, directory.packageName, param.type, value);
-                if (cached != null) {
-                    cached =
-                            new CacheAugmentCursor(
-                                    cached, param.type, value, type.getProjections());
-                }
-                if (cached != null && cached.getCount() > 0) {
-                    cachedCursors.add(cached);
-                } else {
-                    // Returning null to indicate a cache miss
-                    for (Cursor c : cachedCursors) {
-                        c.close();
-                    }
-                    return null;
-                }
-            }
-        }
-        return cachedCursors;
+        return type.getFromCache(mCacheRepository, directory.packageName, unpackedQueries);
     }
 
     @NonNull
@@ -357,15 +319,5 @@ public class SinglePeopleDirectoryQuerier {
             }
         }
         return result;
-    }
-
-    private static class QueryParam {
-        final String type;
-        final List<String> values;
-
-        QueryParam(String type, List<String> values) {
-            this.type = type;
-            this.values = values;
-        }
     }
 }
