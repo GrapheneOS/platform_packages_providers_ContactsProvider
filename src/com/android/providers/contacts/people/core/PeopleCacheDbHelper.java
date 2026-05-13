@@ -23,6 +23,7 @@ import android.annotation.Nullable;
 import android.provider.BaseColumns;
 import android.provider.PeopleContract;
 
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.providers.contacts.util.NeededForTesting;
 
 /** Database helper for the caching layer of People Directory query results. */
@@ -31,6 +32,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
     public static final int DATABASE_VERSION = 1;
     public static final String DATABASE_NAME = "people_cache.db";
+    public static final String PERSON_CACHE_VIEW_NAME = "person_cache_view";
+    public static final String GROUP_CACHE_VIEW_NAME = "group_cache_view";
 
     /**
      * Schema definition for the "persons" table. This table stores the profile data of cached
@@ -184,6 +187,101 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                     + ") ON DELETE CASCADE"
                     + ")";
 
+    @VisibleForTesting
+    static final String SQL_CREATE_PERSON_CACHE_VIEW =
+            """
+            CREATE VIEW %s AS
+            SELECT p.%s AS "%s",
+                   p.%s AS "%s",
+                   p.%s AS "%s",
+                   p.%s AS "%s",
+                   q.%s AS "%s",
+                   q.%s AS "%s",
+                   q.%s AS "%s"
+            FROM %s q
+            LEFT JOIN %s qr ON q.%s = qr.%s
+            LEFT JOIN %s p ON qr.%s = p.%s
+            UNION ALL
+            SELECT p.%s AS "%s",
+                   p.%s AS "%s",
+                   p.%s AS "%s",
+                   p.%s AS "%s",
+                   p.%s AS "%s",
+                   '%s' AS "%s",
+                   p.%s AS "%s"
+            FROM %s p\
+            """
+                    .formatted(
+                            PERSON_CACHE_VIEW_NAME,
+                            // Branch 1: SELECT
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            PeopleContract.Persons.LOOKUP_KEY,
+                            PersonEntry.COLUMN_NAME_PHOTO_URI,
+                            PeopleContract.Persons.PHOTO_URI,
+                            PersonEntry.COLUMN_NAME_DISPLAY_NAME,
+                            PeopleContract.Persons.DISPLAY_NAME,
+                            PersonEntry.COLUMN_NAME_CAPABILITY,
+                            PeopleContract.Persons.CAPABILITY,
+                            PersonQueryEntry.COLUMN_NAME_QUERY_VALUE,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PeopleContract.Directory.PACKAGE_NAME,
+                            // Branch 1: FROM
+                            PersonQueryEntry.TABLE_NAME,
+                            PersonQueryResultEntry.TABLE_NAME,
+                            PersonQueryEntry._ID,
+                            PersonQueryResultEntry.COLUMN_NAME_QUERY_ID,
+                            PersonEntry.TABLE_NAME,
+                            PersonQueryResultEntry.COLUMN_NAME_PERSON_ID,
+                            PersonEntry._ID,
+
+                            // Branch 2: SELECT
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            PeopleContract.Persons.LOOKUP_KEY,
+                            PersonEntry.COLUMN_NAME_PHOTO_URI,
+                            PeopleContract.Persons.PHOTO_URI,
+                            PersonEntry.COLUMN_NAME_DISPLAY_NAME,
+                            PeopleContract.Persons.DISPLAY_NAME,
+                            PersonEntry.COLUMN_NAME_CAPABILITY,
+                            PeopleContract.Persons.CAPABILITY,
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            PersonEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PeopleContract.Directory.PACKAGE_NAME,
+                            // Branch 2: FROM
+                            PersonEntry.TABLE_NAME);
+
+    @com.android.internal.annotations.VisibleForTesting
+    static final String SQL_CREATE_GROUP_CACHE_VIEW =
+            """
+            CREATE VIEW %s AS
+            SELECT %s AS "%s",
+                   %s AS "%s",
+                   %s AS "%s",
+                   '%s' AS "%s",
+                   %s AS "%s"
+            FROM %s\
+            """
+                    .formatted(
+                            GROUP_CACHE_VIEW_NAME,
+                            // SELECT
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            PeopleContract.Groups.LOOKUP_KEY,
+                            GroupEntry.COLUMN_NAME_TITLE,
+                            PeopleContract.Groups.DISPLAY_NAME,
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            GroupEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PeopleContract.Directory.PACKAGE_NAME,
+                            // FROM
+                            GroupEntry.TABLE_NAME);
+
     @NeededForTesting
     public PeopleCacheDbHelper(@NonNull Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
@@ -201,6 +299,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_CREATE_GROUPS_TABLE);
         db.execSQL(SQL_CREATE_PERSON_QUERIES_TABLE);
         db.execSQL(SQL_CREATE_PERSON_QUERY_RESULTS_TABLE);
+        db.execSQL(SQL_CREATE_PERSON_CACHE_VIEW);
+        db.execSQL(SQL_CREATE_GROUP_CACHE_VIEW);
     }
 
     @Override
