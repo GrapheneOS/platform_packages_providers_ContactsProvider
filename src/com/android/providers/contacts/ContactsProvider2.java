@@ -6677,6 +6677,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
         }
         // Make sure authority is CP2 not other providers
         validateAuthority(localUri.getAuthority());
+
+        // Strip Directory.CALLER_PACKAGE_PARAM_KEY param, if present, it can be used to spoof the
+        // actual caller by parameter pollution.
+        localUri = stripQueryParameter(localUri, Directory.CALLER_PACKAGE_PARAM_KEY);
+
         // Add the "user-id @" to the URI, and also pass the caller package name.
         final Uri remoteUri = maybeAddUserId(localUri, corpUserId).buildUpon()
                 .appendQueryParameter(Directory.CALLER_PACKAGE_PARAM_KEY, getCallingPackage())
@@ -11251,5 +11256,31 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 && enforceStrictSqlChecks()
                 && CompatChanges
                 .isChangeEnabled(ChangeIds.ENFORCE_STRICT_SQL_CHECKS, Binder.getCallingUid()));
+    }
+
+    /**
+     * Strips all query parameters bound to the specified key from the URI.
+     * Returns the original URI if the key is not present or if the URI is opaque.
+     */
+    @NonNull
+    private Uri stripQueryParameter(@NonNull Uri uri, @Nullable String key) {
+        if (key == null || uri.isOpaque()) {
+            return uri;
+        }
+
+        final Set<String> paramNames = uri.getQueryParameterNames();
+        if (!paramNames.contains(key)) {
+            return uri;
+        }
+
+        final Uri.Builder builder = uri.buildUpon().clearQuery();
+        for (String name : paramNames) {
+            if (!key.equals(name)) {
+                for (String value : uri.getQueryParameters(name)) {
+                    builder.appendQueryParameter(name, value);
+                }
+            }
+        }
+        return builder.build();
     }
 }
