@@ -75,111 +75,6 @@ public class PeopleCacheAccessor {
         PeopleContract.QUERY_ARG_SELECTION_TYPE
     };
 
-    // SQL Query Templates to simplify string building and improve readability
-    private static final String PERSON_JOIN_QUERY_BASE =
-            """
-            SELECT p.%s AS %s,
-                   p.%s AS %s,
-                   p.%s AS %s,
-                   p.%s AS %s,
-                   q.%s AS "%s",
-                   q.%s AS "%s"
-            FROM %s q
-            LEFT JOIN %s qr
-              ON q.%s = qr.%s
-            LEFT JOIN %s p
-              ON qr.%s = p.%s
-            WHERE q.%s = ?
-              AND (p.%s = ? OR p.%s IS NULL)
-              AND (%%s)\
-            """
-                    .formatted(
-                            // SELECT columns
-                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
-                            Persons.LOOKUP_KEY,
-                            PersonEntry.COLUMN_NAME_PHOTO_URI,
-                            Persons.PHOTO_URI,
-                            PersonEntry.COLUMN_NAME_DISPLAY_NAME,
-                            Persons.DISPLAY_NAME,
-                            PersonEntry.COLUMN_NAME_CAPABILITY,
-                            Persons.CAPABILITY,
-                            PersonQueryEntry.COLUMN_NAME_QUERY_VALUE,
-                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
-                            PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
-                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
-                            // FROM / JOIN tables
-                            PersonQueryEntry.TABLE_NAME,
-                            PersonQueryResultEntry.TABLE_NAME,
-                            PersonQueryEntry._ID,
-                            PersonQueryResultEntry.COLUMN_NAME_QUERY_ID,
-                            PersonEntry.TABLE_NAME,
-                            PersonQueryResultEntry.COLUMN_NAME_PERSON_ID,
-                            PersonEntry._ID,
-                            // WHERE conditions
-                            PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME,
-                            PersonEntry.COLUMN_NAME_PACKAGE_NAME,
-                            PersonEntry.COLUMN_NAME_PACKAGE_NAME);
-
-    private static final String PERSON_QUERY_CONDITION_TEMPLATE =
-            "(q.%s = ? AND q.%s IN (%%s))"
-                    .formatted(
-                            PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
-                            PersonQueryEntry.COLUMN_NAME_QUERY_VALUE);
-
-    private static final String PERSON_DIRECT_QUERY_BASE =
-            """
-            SELECT p.%s AS %s,
-                   p.%s AS %s,
-                   p.%s AS %s,
-                   p.%s AS %s,
-                   p.%s AS "%s",
-                   "%s" AS "%s"
-            FROM %s p
-            WHERE p.%s = ?
-              AND p.%s IN (%%s)\
-            """
-                    .formatted(
-                            // SELECT columns
-                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
-                            Persons.LOOKUP_KEY,
-                            PersonEntry.COLUMN_NAME_PHOTO_URI,
-                            Persons.PHOTO_URI,
-                            PersonEntry.COLUMN_NAME_DISPLAY_NAME,
-                            Persons.DISPLAY_NAME,
-                            PersonEntry.COLUMN_NAME_CAPABILITY,
-                            Persons.CAPABILITY,
-                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
-                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
-                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
-                            // FROM
-                            PersonEntry.TABLE_NAME,
-                            // WHERE conditions
-                            PersonEntry.COLUMN_NAME_PACKAGE_NAME,
-                            PersonEntry.COLUMN_NAME_LOOKUP_KEY);
-
-    private static final String GROUP_QUERY_BASE =
-            """
-            SELECT %s AS %s,
-                   %s AS %s,
-                   %s AS "%s",
-                   ? AS "%s"
-            FROM %s
-            WHERE %s = ?
-              AND %s IN (%%s)\
-            """
-                    .formatted(
-                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
-                            PeopleContract.Groups.LOOKUP_KEY,
-                            GroupEntry.COLUMN_NAME_TITLE,
-                            PeopleContract.Groups.DISPLAY_NAME,
-                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
-                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
-                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
-                            GroupEntry.TABLE_NAME,
-                            GroupEntry.COLUMN_NAME_PACKAGE_NAME,
-                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY);
-
     private final PeopleCacheDbHelper mDbHelper;
 
     // Pre-compiled reusable SQLiteStatements to eliminate SQL generation overhead inside loops.
@@ -633,79 +528,58 @@ public class PeopleCacheAccessor {
 
     private @NonNull Cursor queryPersonsBatch(
             @NonNull String packageName, @NonNull List<QueryParam> paramChunk) {
-        List<String> bindArgs = new ArrayList<>();
-        String finalSql = buildPersonQuerySql(packageName, paramChunk, bindArgs);
-        if (finalSql == null || finalSql.isEmpty()) {
+        List<String> selectionArgs = new ArrayList<>();
+        String selection = buildPersonQuerySelection(packageName, paramChunk, selectionArgs);
+        if (selection == null || selection.isEmpty()) {
             return new MatrixCursor(PERSON_PROJECTION);
         }
         SQLiteDatabase db = mDbHelper.getReadableDatabase();
-        return db.rawQuery(finalSql, bindArgs.toArray(new String[0]));
+        return db.query(
+                PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME,
+                null, /* columns (SELECT *) */
+                selection,
+                selectionArgs.toArray(new String[0]),
+                null, /* groupBy */
+                null, /* having */
+                null /* orderBy */);
     }
 
-    /**
-     * Builds the SQL string to query persons from the cache.
-     *
-     * <p>Note: If any entries in {@code params} have an empty {@code values()} list, this function
-     * will either return a malformed SQL string containing an empty "IN ()" syntax error (for
-     * standard phone/email types) or return {@code null} (if all params are lookup keys with empty
-     * values). Therefore, callers should handle this case to avoid runtime errors.
-     */
-    private @Nullable String buildPersonQuerySql(
+    /** Builds the selection string to query persons from the cache. */
+    private @Nullable String buildPersonQuerySelection(
             @NonNull String packageName,
             @NonNull List<QueryParam> params,
-            @NonNull List<String> bindArgs) {
+            @NonNull List<String> selectionArgs) {
 
-        // Pick up the "lookup_key" queries in a separate list because they are queried directly
-        // from persons table, while the other queries are queried from the person_queries table.
-        List<String> lookupKeys = new ArrayList<>();
-        List<QueryParam> joinedTablesQueryParams = new ArrayList<>();
-        for (QueryParam param : params) {
-            if (PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY.equals(param.type())) {
-                lookupKeys.addAll(param.values());
-            } else {
-                joinedTablesQueryParams.add(param);
-            }
-        }
-
-        StringBuilder joinedTablesSql = new StringBuilder();
-        if (!joinedTablesQueryParams.isEmpty()) {
-            StringBuilder conditionsListSql = new StringBuilder();
-            for (int i = 0; i < joinedTablesQueryParams.size(); i++) {
-                QueryParam param = joinedTablesQueryParams.get(i);
-                if (i > 0) conditionsListSql.append(" OR ");
-                String placeholders =
-                        String.join(",", Collections.nCopies(param.values().size(), "?"));
-                conditionsListSql.append(PERSON_QUERY_CONDITION_TEMPLATE.formatted(placeholders));
-            }
-
-            joinedTablesSql.append(PERSON_JOIN_QUERY_BASE.formatted(conditionsListSql.toString()));
-
-            bindArgs.add(packageName);
-            bindArgs.add(packageName);
-            for (QueryParam param : joinedTablesQueryParams) {
-                bindArgs.add(param.type());
-                bindArgs.addAll(param.values());
-            }
-        }
-
-        StringBuilder personsTableSql = new StringBuilder();
-        if (!lookupKeys.isEmpty()) {
-            String placeholders = String.join(",", Collections.nCopies(lookupKeys.size(), "?"));
-            personsTableSql.append(PERSON_DIRECT_QUERY_BASE.formatted(placeholders));
-
-            bindArgs.add(packageName);
-            bindArgs.addAll(lookupKeys);
-        }
-
-        if (joinedTablesSql.length() > 0 && personsTableSql.length() > 0) {
-            return joinedTablesSql.toString() + " UNION ALL " + personsTableSql.toString();
-        } else if (joinedTablesSql.length() > 0) {
-            return joinedTablesSql.toString();
-        } else if (personsTableSql.length() > 0) {
-            return personsTableSql.toString();
-        } else {
+        if (params.isEmpty()) {
             return null;
         }
+        selectionArgs.add(packageName);
+
+        StringBuilder selection = new StringBuilder();
+        selection.append("\"").append(PeopleContract.Directory.PACKAGE_NAME).append("\" = ? AND (");
+
+        for (int i = 0; i < params.size(); i++) {
+            QueryParam param = params.get(i);
+            if (i > 0) {
+                selection.append(" OR ");
+            }
+
+            String placeholders = String.join(",", Collections.nCopies(param.values().size(), "?"));
+            selection
+                    .append("(\"")
+                    .append(PeopleContract.QUERY_ARG_SELECTION_TYPE)
+                    .append("\" = ? AND \"")
+                    .append(PeopleContract.QUERY_ARG_SELECTION_VALUE)
+                    .append("\" IN (")
+                    .append(placeholders)
+                    .append("))");
+
+            selectionArgs.add(param.type());
+            selectionArgs.addAll(param.values());
+        }
+        selection.append(")");
+
+        return selection.toString();
     }
 
     /**
@@ -753,43 +627,51 @@ public class PeopleCacheAccessor {
 
     private @NonNull Cursor queryGroupsBatch(
             @NonNull String packageName, @NonNull List<QueryParam> paramChunk) {
-        List<String> bindArgs = new ArrayList<>();
-        String sql = buildGroupQuerySql(packageName, paramChunk, bindArgs);
-        if (sql == null || sql.isEmpty()) {
+        List<String> selectionArgs = new ArrayList<>();
+        String selection = buildGroupQuerySelection(packageName, paramChunk, selectionArgs);
+        if (selection == null || selection.isEmpty()) {
             return new MatrixCursor(GROUP_PROJECTION);
         }
 
         SQLiteDatabase db = mDbHelper.getReadableDatabase();
-        return db.rawQuery(sql, bindArgs.toArray(new String[0]));
+        return db.query(
+                PeopleCacheDbHelper.GROUP_CACHE_VIEW_NAME,
+                null, /* columns (SELECT *) */
+                selection,
+                selectionArgs.toArray(new String[0]),
+                null, /* groupBy */
+                null, /* having */
+                null /* orderBy */);
     }
 
     /**
-     * Builds the SQL string to query groups from the cache.
+     * Builds the selection string to query groups from the cache.
      *
      * <p>Note: If all aggregated lookup keys from {@code params} are empty, this method returns
      * {@code null}.
      */
-    private @Nullable String buildGroupQuerySql(
+    private @Nullable String buildGroupQuerySelection(
             @NonNull String packageName,
             @NonNull List<QueryParam> params,
-            @NonNull List<String> bindArgs) {
+            @NonNull List<String> selectionArgs) {
         List<String> groupLookupKeys = new ArrayList<>();
         for (QueryParam param : params) {
             groupLookupKeys.addAll(param.values());
         }
-
         if (groupLookupKeys.isEmpty()) {
             return null;
         }
-
         String placeholders = String.join(",", Collections.nCopies(groupLookupKeys.size(), "?"));
-        String sql = GROUP_QUERY_BASE.formatted(placeholders);
+        selectionArgs.add(packageName);
+        selectionArgs.addAll(groupLookupKeys);
 
-        bindArgs.add(PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY);
-        bindArgs.add(packageName);
-        bindArgs.addAll(groupLookupKeys);
-
-        return sql;
+        return "\""
+                + PeopleContract.Directory.PACKAGE_NAME
+                + "\" = ? AND \""
+                + PeopleContract.QUERY_ARG_SELECTION_VALUE
+                + "\" IN ("
+                + placeholders
+                + ")";
     }
 
     /** Closes the pre-compiled statements to prevent low-level memory leaks. */
