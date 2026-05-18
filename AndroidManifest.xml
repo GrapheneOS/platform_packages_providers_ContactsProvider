@@ -76,7 +76,7 @@
             android:authorities="people;com.android.people"
             android:multiprocess="false"
             android:exported="true"
-            android:featureFlag="com.android.providers.contacts.flags.enable_people_provider">
+            android:featureFlag="android.provider.enable_people_contract">
         </provider>
 
         <provider android:name="CallLogProvider"

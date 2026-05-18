@@ -44,6 +44,7 @@ android_app {
     },
     flags_packages: [
         "android.content.flags-aconfig",
+        "android.provider.flags-aconfig",
         "contactsprovider_flags",
     ],
 }
