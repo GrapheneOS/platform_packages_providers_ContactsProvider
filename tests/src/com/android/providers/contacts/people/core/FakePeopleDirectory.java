@@ -39,7 +39,7 @@ public class FakePeopleDirectory extends ContentProvider {
 
     public record ReturnNull() implements Behavior {}
 
-    public int queryCount = 0;
+    public volatile int queryCount = 0;
     public MatrixCursor resultCursor;
     public Uri lastUri;
     public String[] lastProjection;

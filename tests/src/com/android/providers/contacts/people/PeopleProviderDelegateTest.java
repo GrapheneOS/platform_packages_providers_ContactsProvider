@@ -1,0 +1,660 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License
+ */
+package com.android.providers.contacts.people;
+
+import android.provider.PeopleContract;
+import com.android.providers.contacts.people.core.FakePeopleDirectory;
+import com.android.providers.contacts.people.core.PeopleCacheDbHelper;
+import com.android.providers.contacts.people.core.PeopleCacheRepository;
+import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
+import com.android.providers.contacts.people.core.PeopleModels;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
+import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
+import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
+import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
+import com.android.providers.contacts.people.notification.NotificationDependencyManager;
+import com.android.providers.contacts.people.prefetch.CallLogsReader;
+import com.android.providers.contacts.people.prefetch.ContactsReader;
+import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
+import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
+
+import android.annotation.NonNull;
+import android.annotation.Nullable;
+import android.app.ActivityManager;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.test.IsolatedContext;
+import android.test.RenamingDelegatingContext;
+import android.test.mock.MockContentResolver;
+import android.test.mock.MockContext;
+import android.test.mock.MockPackageManager;
+import androidx.test.InstrumentationRegistry;
+import androidx.test.filters.SmallTest;
+import androidx.test.runner.AndroidJUnit4;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+
+import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
+
+@SmallTest
+@RunWith(AndroidJUnit4.class)
+public class PeopleProviderDelegateTest {
+    private static final String TEST_AUTHORITY_1 = "com.test.provider1";
+    private static final String TEST_PACKAGE_1 = "com.test.package1";
+    private static final String TEST_AUTHORITY_2 = "com.test.provider2";
+    private static final String TEST_PACKAGE_2 = "com.test.package2";
+
+    private MockContentResolver mResolver;
+    private IsolatedContext mContext;
+    private PeopleProviderDelegate mDelegate;
+    private FakePackageManager mPackageManager;
+    private int mPrefetchPushCount = 0;
+
+    private PeopleDirectoryManager mDirectoryManager;
+    private PeopleCacheRepository mPrefetchDb;
+    private SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
+    private NotificationDependencyManager mNotificationDependencyManager;
+    @Mock private ActivityManager mMockActivityManager;
+    private PeopleDirectoryQueryDispatcher mQueryDispatcher;
+    private PeopleDirectoryPrefetcher mPrefetcher;
+    private PrefetchingQueue mPrefetchingQueue;
+    private ThreadPoolExecutor mQueryExecutor;
+    private ExecutorService mDirectoryExecutor;
+
+    private List<CallLogsReader.LookupItem> mFakeCallLogItems = null;
+    private List<String> mFakePhones = null;
+    private List<String> mFakeEmails = null;
+
+    private static final String[] FULL_PROJECTION = {
+        "lookup_key",
+        "display_name",
+        PeopleContract.QUERY_ARG_SELECTION_VALUE,
+        PeopleContract.QUERY_ARG_SELECTION_TYPE
+    };
+
+    private static final String[] BATCH_PROJECTION = {
+        "lookup_key",
+        "display_name",
+        PeopleContract.Directory.DIRECTORY_AUTHORITY,
+        PeopleContract.QUERY_ARG_SELECTION_VALUE,
+        PeopleContract.QUERY_ARG_SELECTION_TYPE
+    };
+
+    @Before
+    public void setUp() throws Exception {
+        // TODO (b/461859503): create new PeopleCacheRepository instance for each test instead of
+        // resetting the singleton.
+        PeopleCacheRepository.resetInstance();
+        MockitoAnnotations.openMocks(this);
+        Context targetContext = InstrumentationRegistry.getTargetContext();
+        mResolver = new MockContentResolver();
+        mPackageManager = new FakePackageManager();
+
+        targetContext.deleteDatabase("test." + PeopleCacheDbHelper.DATABASE_NAME);
+        targetContext.deleteDatabase("test.people_directory.db");
+
+        mContext = createIsolatedContext(targetContext);
+
+        mDirectoryManager = new PeopleDirectoryManager(mContext);
+        mPrefetchDb = PeopleCacheRepository.getInstance(mContext);
+        mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mPrefetchDb);
+        mNotificationDependencyManager = new NotificationDependencyManager(mResolver);
+
+        mQueryExecutor =
+                new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        mQueryExecutor.allowCoreThreadTimeOut(true);
+        mDirectoryExecutor = Executors.newSingleThreadExecutor();
+
+        mFakeCallLogItems = new ArrayList<>();
+        mFakePhones = new ArrayList<>();
+        mFakeEmails = new ArrayList<>();
+    }
+
+    private void startDelegate() {
+        CallLogsReader callLogsReader = new FakeCallLogsReader(mResolver, mFakeCallLogItems);
+        ContactsReader contactsReader = new FakeContactsReader(mResolver, mFakePhones, mFakeEmails);
+
+        mPrefetcher =
+                new PeopleDirectoryPrefetcher(
+                        mContext, mSingleDirectoryQuerier, callLogsReader, contactsReader);
+        mQueryDispatcher =
+                new PeopleDirectoryQueryDispatcher(
+                        mQueryExecutor, mSingleDirectoryQuerier, mNotificationDependencyManager);
+
+        mPrefetchingQueue =
+                new PrefetchingQueue(
+                        mContext,
+                        directory -> {
+                            mPrefetchPushCount++;
+                            mPrefetcher.prefetchDirectory(directory);
+                        }) {
+                    @Override
+                    public void push(@NonNull PeopleDirectoryInfo directory) {
+                        mPrefetchPushCount++;
+                        mPrefetcher.prefetchDirectory(directory);
+                    }
+                };
+
+        mDelegate =
+                new PeopleProviderDelegate(
+                        mContext,
+                        mDirectoryManager,
+                        mSingleDirectoryQuerier,
+                        mNotificationDependencyManager,
+                        mPrefetchDb,
+                        mPrefetcher,
+                        mQueryDispatcher,
+                        mPrefetchingQueue,
+                        mDirectoryExecutor);
+        mDelegate.onCreate();
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        if (mDelegate != null) {
+            mDelegate.shutdown();
+        }
+        if (mQueryExecutor != null) mQueryExecutor.shutdownNow();
+        if (mDirectoryExecutor != null) mDirectoryExecutor.shutdownNow();
+    }
+
+    @Test
+    public void testQuery_directories() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+        Uri uri = PeopleContract.Directory.CONTENT_URI;
+        try (Cursor result = mDelegate.query(uri, null, null, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(1);
+            List<String> authorities =
+                    getColumnValues(result, PeopleContract.Directory.DIRECTORY_AUTHORITY);
+            assertThat(authorities).containsExactly(TEST_AUTHORITY_1);
+        }
+    }
+
+    @Test
+    public void testQuery_discoveryAndRouting() throws Exception {
+        MatrixCursor cursor1 =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_1",
+                            "User One",
+                            "lookup_key_1",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, cursor1);
+
+        MatrixCursor cursor2 =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_2",
+                            "User Two",
+                            "lookup_key_2",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, cursor2);
+
+        startDelegate();
+        waitForDirectories(2);
+
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup_key_1"))
+                        .addLookupQuery(TEST_PACKAGE_2, List.of("lookup_key_2"))
+                        .build();
+
+        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(2);
+            List<String> names = getColumnValues(result, "display_name");
+            assertThat(names).containsExactly("User One", "User Two");
+        }
+    }
+
+    @Test
+    public void testQuery_mixedHealthyAndFailingProviders() throws Exception {
+        MatrixCursor healthyCursor =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_1",
+                            "Healthy User",
+                            "lookup_key_1",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, healthyCursor);
+
+        FakePeopleDirectory misbehavingDir =
+                setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+        misbehavingDir.behavior = new FakePeopleDirectory.ThrowException(null);
+
+        startDelegate();
+        waitForDirectories(2);
+
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup_key_1"))
+                        .addLookupQuery(TEST_PACKAGE_2, List.of("lookup_key_2"))
+                        .build();
+
+        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(1);
+            List<String> names = getColumnValues(result, "display_name");
+            assertThat(names).containsExactly("Healthy User");
+        }
+    }
+
+    @Test
+    public void testQuery_batchQuery_combinesResultsFromMultipleProviders() throws Exception {
+        MatrixCursor cursor1 =
+                createCursor(
+                        BATCH_PROJECTION,
+                        new Object[] {
+                            "lookup_key_1",
+                            "name1",
+                            TEST_AUTHORITY_1,
+                            "555-0001",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
+                        },
+                        new Object[] {
+                            "lookup_key_2",
+                            "name2",
+                            TEST_AUTHORITY_1,
+                            "555-0002",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, cursor1);
+
+        MatrixCursor cursor2 =
+                createCursor(
+                        BATCH_PROJECTION,
+                        new Object[] {
+                            "lookup_key_3",
+                            "name3",
+                            TEST_AUTHORITY_2,
+                            "555-0003",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
+                        },
+                        new Object[] {
+                            "lookup_key_4",
+                            "name4",
+                            TEST_AUTHORITY_2,
+                            "555-0003",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, cursor2);
+
+        startDelegate();
+        waitForDirectories(2);
+
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addPhoneQuery(TEST_PACKAGE_1, List.of("555-0001", "555-0002"))
+                        .addPhoneQuery(TEST_PACKAGE_2, List.of("555-0003"))
+                        .build();
+
+        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(4);
+            List<String> names = getColumnValues(result, "display_name");
+            assertThat(names).containsExactly("name1", "name2", "name3", "name4");
+        }
+    }
+
+    @Test
+    public void testQuery_noMatchingDirectories_returnsEmptyCursor() throws Exception {
+        startDelegate();
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs = new PeopleContract.Persons.Query.Builder().build();
+        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(0);
+        }
+    }
+
+    @Test
+    public void testQuery_nullQueryArgs_returnsEmptyCursor() throws Exception {
+        startDelegate();
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        try (Cursor result = mDelegate.query(queryUri, null, null, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(0);
+        }
+    }
+
+    @Test
+    public void testQuery_invalidSubpathInUri_throwsIllegalArgumentException() {
+        startDelegate();
+        Uri invalidUri =
+                PeopleContract.Persons.CONTENT_URI
+                        .buildUpon()
+                        .appendPath("invalid_subpath")
+                        .build();
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> mDelegate.query(invalidUri, null, null, null));
+    }
+
+    @Test
+    public void testQuery_invalidUri_throwsIllegalArgumentException() {
+        startDelegate();
+        Uri invalidUri = Uri.parse("content://" + PeopleContract.AUTHORITY + "/invalid_path");
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> mDelegate.query(invalidUri, null, null, null));
+    }
+
+    @Test
+    public void testRefresh_unregisteredDirectory_returnsFalse() {
+        startDelegate();
+        boolean result =
+                mDelegate.refresh(
+                        "com.unregistered.package",
+                        PeopleContract.Persons.CONTENT_URI,
+                        new Bundle(),
+                        null);
+        assertThat(result).isFalse();
+    }
+
+    @Test
+    public void testRefresh_noDependencyUriInExtras_returnsFalse() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Bundle extras = new Bundle();
+        extras.putString("some_other_key", "value");
+        boolean result =
+                mDelegate.refresh(TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, extras, null);
+        assertThat(result).isFalse();
+    }
+
+    @Test
+    public void testRefresh_withDependencyUri_queriesSingleDirectoryAndNotifies() throws Exception {
+        MatrixCursor cursor =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_1",
+                            "User One",
+                            "lookup_key_1",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        FakePeopleDirectory remoteDir =
+                setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, cursor);
+
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri dependencyUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle extras = new Bundle();
+        extras.putParcelable(PeopleContract.QUERY_ARG_DEPENDENCY_URI, dependencyUri);
+
+        Bundle queryBundle = new Bundle();
+        queryBundle.putString(
+                PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY);
+        queryBundle.putStringArray(
+                PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"lookup_key_1"});
+        ArrayList<Bundle> queries = new ArrayList<>();
+        queries.add(queryBundle);
+        extras.putParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, queries);
+
+        boolean result =
+                mDelegate.refresh(TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, extras, null);
+        assertThat(result).isTrue();
+        assertThat(remoteDir.queryCount).isEqualTo(1);
+    }
+
+    @Test
+    public void testRefresh_emptyExtras_schedulesPrefetchQueue() throws Exception {
+        MatrixCursor remoteDirResult =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_prefetch_1",
+                            "User Prefetched One",
+                            "lookup_key_prefetch_1",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        FakePeopleDirectory remoteDir =
+                setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, remoteDirResult);
+
+        mFakeCallLogItems.add(
+                new CallLogsReader.LookupItem(
+                        CallLogsReader.LookupType.PERSON, "lookup_key_prefetch_1", TEST_PACKAGE_1));
+
+        mFakePhones.add("555-0001");
+        mFakeEmails.add("user1@example.com");
+
+        startDelegate();
+        waitForDirectories(1);
+
+        boolean result =
+                mDelegate.refresh(
+                        TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, new Bundle(), null);
+        assertThat(result).isTrue();
+        assertThat(mPrefetchPushCount).isGreaterThan(0);
+
+        long timeout = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < timeout && remoteDir.queryCount < 3) {
+            Thread.sleep(100);
+        }
+        assertThat(remoteDir.queryCount).isEqualTo(3);
+    }
+
+    @Test
+    public void testGetType() {
+        startDelegate();
+        assertThat(mDelegate.getType(PeopleContract.Persons.CONTENT_URI))
+                .isEqualTo(PeopleContract.Persons.CONTENT_TYPE);
+        assertThat(mDelegate.getType(PeopleContract.Groups.CONTENT_URI))
+                .isEqualTo(PeopleContract.Groups.CONTENT_TYPE);
+        assertThat(mDelegate.getType(Uri.parse("content://com.android.people/invalid"))).isNull();
+    }
+
+    private IsolatedContext createIsolatedContext(Context targetContext) {
+        MockContext mockContext =
+                new MockContext() {
+                    @Override
+                    public PackageManager getPackageManager() {
+                        return mPackageManager;
+                    }
+
+                    @Override
+                    public ContentResolver getContentResolver() {
+                        return mResolver;
+                    }
+
+                    @Override
+                    public Object getSystemService(String name) {
+                        if (Context.USER_SERVICE.equals(name)) {
+                            return targetContext.getSystemService(name);
+                        }
+                        if (Context.ACTIVITY_SERVICE.equals(name)) {
+                            return mMockActivityManager;
+                        }
+                        return null;
+                    }
+
+                    @Override
+                    public String getSystemServiceName(Class<?> serviceClass) {
+                        if (serviceClass == android.app.ActivityManager.class)
+                            return Context.ACTIVITY_SERVICE;
+                        return super.getSystemServiceName(serviceClass);
+                    }
+
+                    @Override
+                    public Intent registerReceiver(
+                            BroadcastReceiver receiver, IntentFilter filter) {
+                        return null;
+                    }
+
+                    @Override
+                    public void unregisterReceiver(BroadcastReceiver receiver) {
+                        // Ignore
+                    }
+                };
+        RenamingDelegatingContext renamingContext =
+                new RenamingDelegatingContext(mockContext, targetContext, "test.") {
+                    @Override
+                    public Context getApplicationContext() {
+                        return this;
+                    }
+                };
+        return new IsolatedContext(mResolver, renamingContext);
+    }
+
+    private MatrixCursor createCursor(String[] projection, Object[]... rows) {
+        MatrixCursor cursor = new MatrixCursor(projection);
+        for (Object[] row : rows) {
+            cursor.addRow(row);
+        }
+        return cursor;
+    }
+
+    private List<String> getColumnValues(Cursor cursor, String columnName) {
+        List<String> values = new ArrayList<>();
+        int index = cursor.getColumnIndex(columnName);
+        while (cursor.moveToNext()) {
+            values.add(cursor.getString(index));
+        }
+        return values;
+    }
+
+    private void waitForDirectories(int expectedCount) throws Exception {
+        int retries = 50;
+        while (retries > 0) {
+            try (Cursor c =
+                    mDelegate.query(PeopleContract.Directory.CONTENT_URI, null, null, null)) {
+                if (c != null && c.getCount() >= expectedCount) return;
+            }
+            Thread.sleep(100);
+            retries--;
+        }
+        throw new RuntimeException("Timed out waiting for directories");
+    }
+
+    private FakePeopleDirectory setupFakePeopleDirectory(
+            String authority, String packageName, @Nullable MatrixCursor cursor) {
+        ProviderInfo info = new ProviderInfo();
+        info.authority = authority;
+        info.packageName = packageName;
+        info.metaData = new Bundle();
+        info.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_METADATA, true);
+        mPackageManager.addProvider(info);
+
+        FakePeopleDirectory provider = new FakePeopleDirectory();
+        provider.resultCursor = cursor;
+        provider.attachInfo(mContext, info);
+        mResolver.addProvider(authority, provider);
+        return provider;
+    }
+
+    private static class FakePackageManager extends MockPackageManager {
+        private final List<PackageInfo> mPackages = new ArrayList<>();
+
+        void addProvider(ProviderInfo provider) {
+            PackageInfo pkg = new PackageInfo();
+            pkg.packageName = provider.packageName;
+            pkg.providers = new ProviderInfo[] {provider};
+            mPackages.add(pkg);
+        }
+
+        @Override
+        public List<PackageInfo> getInstalledPackages(int flags) {
+            return mPackages;
+        }
+
+        @Override
+        public List<ProviderInfo> queryContentProviders(String processName, int uid, int flags) {
+            return mPackages.stream()
+                    .filter(pkg -> pkg.providers != null)
+                    .flatMap(pkg -> java.util.Arrays.stream(pkg.providers))
+                    .filter(p -> processName == null || processName.equals(p.processName))
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private class FakeCallLogsReader extends CallLogsReader {
+        private final List<CallLogsReader.LookupItem> mItems;
+
+        FakeCallLogsReader(ContentResolver resolver, List<CallLogsReader.LookupItem> items) {
+            super(resolver);
+            mItems = items;
+        }
+
+        @Override
+        public void readLookupKeys(
+                int chunkSize, Consumer<List<CallLogsReader.LookupItem>> chunkCallback) {
+            if (mItems != null && !mItems.isEmpty()) chunkCallback.accept(mItems);
+        }
+    }
+
+    private class FakeContactsReader extends ContactsReader {
+        private final List<String> mPhones;
+        private final List<String> mEmails;
+
+        FakeContactsReader(ContentResolver resolver, List<String> phones, List<String> emails) {
+            super(resolver);
+            mPhones = phones;
+            mEmails = emails;
+        }
+
+        @Override
+        public void readPhones(int chunkSize, Consumer<List<String>> chunkCallback) {
+            if (mPhones != null && !mPhones.isEmpty()) chunkCallback.accept(mPhones);
+        }
+
+        @Override
+        public void readEmails(int chunkSize, Consumer<List<String>> chunkCallback) {
+            if (mEmails != null && !mEmails.isEmpty()) chunkCallback.accept(mEmails);
+        }
+    }
+}
