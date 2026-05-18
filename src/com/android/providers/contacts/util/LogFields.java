@@ -16,8 +16,6 @@
 
 package com.android.providers.contacts.util;
 
-import static com.android.providers.contacts.flags.Flags.logContactSaveInvalidAccountError;
-
 import android.accounts.AuthenticatorDescription;
 import android.content.SyncAdapterType;
 import android.content.pm.PackageManager;
@@ -333,9 +331,8 @@ public final class LogFields {
             if (mException == null) {
                 return LogUtils.ResultType.SUCCESS;
             } else if (mException instanceof IllegalArgumentException) {
-                if (logContactSaveInvalidAccountError()
-                        && AccountResolver.UNABLE_TO_WRITE_TO_LOCAL_OR_SIM_EXCEPTION_MESSAGE.equals(
-                        mException.getMessage())) {
+                if (AccountResolver.UNABLE_TO_WRITE_TO_LOCAL_OR_SIM_EXCEPTION_MESSAGE
+                        .equals(mException.getMessage())) {
                     return LogUtils.ResultType.INVALID_ACCOUNT;
                 }
                 return LogUtils.ResultType.ILLEGAL_ARGUMENT;
