@@ -28,6 +28,7 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Trace;
 import android.provider.PeopleContract;
 import android.util.Log;
 
@@ -108,7 +109,12 @@ public class PeopleProvider extends ContentProvider {
                             if (Log.isLoggable(TAG, Log.DEBUG)) {
                                 Log.d(TAG, "Prefetching directory: " + directory.packageName);
                             }
-                            prefetcher.prefetchDirectory(directory);
+                            Trace.beginSection("PeopleProvider.prefetchDirectory");
+                            try {
+                                prefetcher.prefetchDirectory(directory);
+                            } finally {
+                                Trace.endSection();
+                            }
                         });
 
         mDelegate =

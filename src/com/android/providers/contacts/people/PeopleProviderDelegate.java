@@ -27,6 +27,7 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Trace;
 import android.provider.PeopleContract;
 import android.util.Log;
 
@@ -160,34 +161,39 @@ public class PeopleProviderDelegate {
             @Nullable String[] projection,
             @Nullable Bundle queryArgs,
             @Nullable CancellationSignal cancellationSignal) {
-        // TODO (b/461859503): check permissions
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(
-                    TAG,
-                    "Received query: "
-                            + uri
-                            + ", queryArgs: "
-                            + QueryArgsUtil.debugString(queryArgs));
-        }
-        PeopleProviderUriType type = PeopleProviderUriType.matchUri(uri);
-        if (type == null) {
-            throw new IllegalArgumentException("Unsupported URI: " + uri);
-        }
-        if (type == PeopleProviderUriType.DIRECTORIES) {
-            return mDirectoryManager.queryDirectoriesTable(projection);
-        }
-        List<QueryArgsUtil.DirectoryQueryTarget> targets =
-                QueryArgsUtil.extractDirectoryQueryTargets(
-                        queryArgs, mDirectoryManager::getDirectoryInfosByPackageNames);
-        if (targets == null || targets.isEmpty()) {
-            Log.w(TAG, "No matching directories or queries");
-            String[] actualProjection = projection;
-            if (actualProjection == null) {
-                actualProjection = type.getProjection();
+        Trace.beginSection("PeopleProviderDelegate.query");
+        try {
+            // TODO (b/461859503): check permissions
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                        TAG,
+                        "Received query: "
+                                + uri
+                                + ", queryArgs: "
+                                + QueryArgsUtil.debugString(queryArgs));
             }
-            return new MatrixCursor(actualProjection);
+            PeopleProviderUriType type = PeopleProviderUriType.matchUri(uri);
+            if (type == null) {
+                throw new IllegalArgumentException("Unsupported URI: " + uri);
+            }
+            if (type == PeopleProviderUriType.DIRECTORIES) {
+                return mDirectoryManager.queryDirectoriesTable(projection);
+            }
+            List<QueryArgsUtil.DirectoryQueryTarget> targets =
+                    QueryArgsUtil.extractDirectoryQueryTargets(
+                            queryArgs, mDirectoryManager::getDirectoryInfosByPackageNames);
+            if (targets == null || targets.isEmpty()) {
+                Log.w(TAG, "No matching directories or queries");
+                String[] actualProjection = projection;
+                if (actualProjection == null) {
+                    actualProjection = type.getProjection();
+                }
+                return new MatrixCursor(actualProjection);
+            }
+            return mQueryDispatcher.dispatchQueries(targets, uri, projection, cancellationSignal);
+        } finally {
+            Trace.endSection();
         }
-        return mQueryDispatcher.dispatchQueries(targets, uri, projection, cancellationSignal);
     }
 
     public boolean refresh(
@@ -195,38 +201,50 @@ public class PeopleProviderDelegate {
             @NonNull Uri uri,
             @Nullable Bundle extras,
             @Nullable CancellationSignal cancellationSignal) {
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(
-                    TAG,
-                    "Received refresh: " + uri + ", extras: " + QueryArgsUtil.debugString(extras));
-        }
-
-        PeopleDirectoryInfo directory =
-                mDirectoryManager.getDirectoryInfosByPackageNames(List.of(callingPackage)).stream()
-                        .findFirst()
-                        .orElse(null);
-        if (directory == null) {
-            Log.e(TAG, "Not a directory provider: " + callingPackage);
-            return false;
-        }
-
-        if (extras == null || extras.isEmpty()) {
+        Trace.beginSection("PeopleProviderDelegate.refresh");
+        try {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
-                Log.d(TAG, "Empty refresh, pushing to prefetch queue for " + callingPackage);
+                Log.d(
+                        TAG,
+                        "Received refresh: "
+                                + uri
+                                + ", extras: "
+                                + QueryArgsUtil.debugString(extras));
             }
-            mPrefetchingQueue.push(directory);
+
+            PeopleDirectoryInfo directory =
+                    mDirectoryManager
+                            .getDirectoryInfosByPackageNames(List.of(callingPackage))
+                            .stream()
+                            .findFirst()
+                            .orElse(null);
+            if (directory == null) {
+                Log.e(TAG, "Not a directory provider: " + callingPackage);
+                return false;
+            }
+
+            if (extras == null || extras.isEmpty()) {
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    Log.d(TAG, "Empty refresh, pushing to prefetch queue for " + callingPackage);
+                }
+                mPrefetchingQueue.push(directory);
+                return true;
+            }
+            Uri directoryUri =
+                    extras.getParcelable(PeopleContract.QUERY_ARG_DEPENDENCY_URI, Uri.class);
+            if (directoryUri == null) {
+                Log.e(TAG, "No directory URI found in extras");
+                return false;
+            }
+            Uri singleUri =
+                    directoryUri.buildUpon().authority(directory.authority).clearQuery().build();
+            mSingleDirectoryQuerier.queryForRefresh(
+                    directory, singleUri, extras, cancellationSignal);
+            mNotificationDependencyManager.notifyDependents(directoryUri, extras);
             return true;
+        } finally {
+            Trace.endSection();
         }
-        Uri directoryUri = extras.getParcelable(PeopleContract.QUERY_ARG_DEPENDENCY_URI, Uri.class);
-        if (directoryUri == null) {
-            Log.e(TAG, "No directory URI found in extras");
-            return false;
-        }
-        Uri singleUri =
-                directoryUri.buildUpon().authority(directory.authority).clearQuery().build();
-        mSingleDirectoryQuerier.queryForRefresh(directory, singleUri, extras, cancellationSignal);
-        mNotificationDependencyManager.notifyDependents(directoryUri, extras);
-        return true;
     }
 
     public String getType(Uri uri) {
