@@ -34,6 +34,7 @@ import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.app.ActivityManager;
+import android.app.PendingIntent;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import android.content.BroadcastReceiver;
@@ -45,6 +46,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -55,6 +57,7 @@ import android.test.RenamingDelegatingContext;
 import android.test.mock.MockContentResolver;
 import android.test.mock.MockContext;
 import android.test.mock.MockPackageManager;
+import android.test.mock.MockContentProvider;
 import androidx.test.InstrumentationRegistry;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
@@ -103,6 +106,7 @@ public class PeopleProviderDelegateTest {
     private List<CallLogsReader.LookupItem> mFakeCallLogItems = null;
     private List<String> mFakePhones = null;
     private List<String> mFakeEmails = null;
+    private boolean mHasReadContactsPermission = true;
 
     private static final String[] FULL_PROJECTION = {
         "lookup_key",
@@ -147,6 +151,7 @@ public class PeopleProviderDelegateTest {
         mFakeCallLogItems = new ArrayList<>();
         mFakePhones = new ArrayList<>();
         mFakeEmails = new ArrayList<>();
+        mHasReadContactsPermission = true;
     }
 
     private void startDelegate() {
@@ -499,9 +504,198 @@ public class PeopleProviderDelegateTest {
         assertThat(mDelegate.getType(Uri.parse("content://com.android.people/invalid"))).isNull();
     }
 
+    @Test
+    public void testCall_createInteractionIntent_noPermission_throwsSecurityException() {
+        startDelegate();
+        mHasReadContactsPermission = false;
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+
+        Bundle queryArgs = new Bundle();
+        ArrayList<Bundle> queries = new ArrayList<>();
+        Bundle query = new Bundle();
+        query.putString(PeopleContract.QUERY_ARG_PACKAGE, TEST_PACKAGE_1);
+        queries.add(query);
+        queryArgs.putParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, queries);
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        assertThrows(
+                SecurityException.class,
+                () ->
+                        mDelegate.call(
+                                "com.example.client",
+                                PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                                null,
+                                extras));
+    }
+
+    @Test
+    public void testCall_persons_success() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        Bundle result =
+                mDelegate.call(
+                        "com.example.client",
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras);
+
+        assertThat(result).isNotNull();
+        PendingIntent pendingIntent =
+                result.getParcelable(
+                        PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
+                        PendingIntent.class);
+        assertThat(pendingIntent).isNotNull();
+    }
+
+    @Test
+    public void testCall_groups_success() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Bundle queryArgs =
+                new PeopleContract.Groups.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("group-123"))
+                        .build();
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        Bundle result =
+                mDelegate.call(
+                        "com.example.client",
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras);
+
+        assertThat(result).isNotNull();
+        PendingIntent pendingIntent =
+                result.getParcelable(
+                        PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
+                        PendingIntent.class);
+        assertThat(pendingIntent).isNotNull();
+    }
+
+    @Test
+    public void testCall_multipleQueries_throwsIllegalArgumentException() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+        startDelegate();
+        waitForDirectories(2);
+
+        // Create a queries list size of 2
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .addLookupQuery(TEST_PACKAGE_2, List.of("lookup-456"))
+                        .build();
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        mDelegate.call(
+                                "com.example.client",
+                                PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                                null,
+                                extras));
+    }
+
+    @Test
+    public void testCall_appNotRegistered_throwsIllegalArgumentException() {
+        startDelegate();
+        // TEST_PACKAGE_1 is NOT registered via setupFakePeopleDirectory
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        mDelegate.call(
+                                "com.example.client",
+                                PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                                null,
+                                extras));
+    }
+
+    @Test
+    public void testCall_activityNotImplemented_throwsIllegalArgumentException() throws Exception {
+        // Register the directory safely
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+        // Disable activity resolution in FakePackageManager
+        mPackageManager.setResolveIntentActivitiesSucceeds(false);
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        mDelegate.call(
+                                "com.example.client",
+                                PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                                null,
+                                extras));
+    }
+
     private IsolatedContext createIsolatedContext(Context targetContext) {
         MockContext mockContext =
                 new MockContext() {
+                    @Override
+                    public void enforceCallingOrSelfPermission(String permission, String message) {
+                        if (android.Manifest.permission.READ_CONTACTS.equals(permission)) {
+                            if (!mHasReadContactsPermission) {
+                                throw new SecurityException(message);
+                            }
+                            return;
+                        }
+                        // No-op for other permissions
+                    }
+
                     @Override
                     public PackageManager getPackageManager() {
                         return mPackageManager;
@@ -510,6 +704,11 @@ public class PeopleProviderDelegateTest {
                     @Override
                     public ContentResolver getContentResolver() {
                         return mResolver;
+                    }
+
+                    @Override
+                    public String getPackageName() {
+                        return targetContext.getPackageName();
                     }
 
                     @Override
@@ -599,6 +798,11 @@ public class PeopleProviderDelegateTest {
 
     private static class FakePackageManager extends MockPackageManager {
         private final List<PackageInfo> mPackages = new ArrayList<>();
+        private boolean mResolveIntentActivitiesSucceeds = true;
+
+        void setResolveIntentActivitiesSucceeds(boolean succeeds) {
+            mResolveIntentActivitiesSucceeds = succeeds;
+        }
 
         void addProvider(ProviderInfo provider) {
             PackageInfo pkg = new PackageInfo();
@@ -610,6 +814,25 @@ public class PeopleProviderDelegateTest {
         @Override
         public List<PackageInfo> getInstalledPackages(int flags) {
             return mPackages;
+        }
+
+        @Override
+        public List<ResolveInfo> queryIntentActivities(Intent intent, int flags) {
+            List<ResolveInfo> res = new ArrayList<>();
+            if (mResolveIntentActivitiesSucceeds) {
+                res.add(new ResolveInfo());
+            }
+            return res;
+        }
+
+        @Override
+        public List<ResolveInfo> queryIntentActivities(
+                Intent intent, PackageManager.ResolveInfoFlags flags) {
+            List<ResolveInfo> res = new ArrayList<>();
+            if (mResolveIntentActivitiesSucceeds) {
+                res.add(new ResolveInfo());
+            }
+            return res;
         }
 
         @Override

@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -115,6 +116,33 @@ public final class QueryArgsUtil {
         }
 
         return result.isEmpty() ? null : result;
+    }
+
+    /**
+     * Extracts the unique target package name from a `queryArgs` Bundle that is expected to contain
+     * exactly one subquery request.
+     *
+     * @param queryArgs The Bundle containing the query arguments.
+     * @return The resolved target 3P directory package name.
+     * @throws IllegalArgumentException if the validation checks fail (e.g., if queryArgs contains
+     *     more or less than one subquery, or if the target package is missing).
+     */
+    @NeededForTesting
+    @NonNull
+    public static String extractSingleQueryTargetPackage(@NonNull Bundle queryArgs) {
+        Objects.requireNonNull(queryArgs, "Query arguments bundle cannot be null");
+        List<Bundle> queries = extractQueries(queryArgs);
+        if (queries == null || queries.size() != 1) {
+            throw new IllegalArgumentException(
+                    "Query request lists cannot be empty and must contain exactly one subquery");
+        }
+
+        Bundle firstQuery = queries.get(0);
+        String targetPackage = firstQuery.getString(PeopleContract.QUERY_ARG_PACKAGE);
+        if (targetPackage == null || targetPackage.isEmpty()) {
+            throw new IllegalArgumentException("Target package name missing in query arguments");
+        }
+        return targetPackage;
     }
 
     @Nullable

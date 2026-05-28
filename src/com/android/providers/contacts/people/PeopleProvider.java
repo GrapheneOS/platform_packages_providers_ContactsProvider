@@ -199,6 +199,17 @@ public class PeopleProvider extends ContentProvider {
         return mDelegate.getType(uri);
     }
 
+    @Nullable
+    @Override
+    public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
+        String callingPackage = getCallingPackage();
+        if (callingPackage == null) {
+            throw new SecurityException("Cannot resolve calling package name.");
+        }
+
+        return mDelegate.call(callingPackage, method, arg, extras);
+    }
+
     @Override
     public Uri insert(Uri uri, ContentValues values) {
         throw new UnsupportedOperationException();
