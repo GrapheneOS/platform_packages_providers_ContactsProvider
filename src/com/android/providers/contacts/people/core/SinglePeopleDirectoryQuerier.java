@@ -141,7 +141,7 @@ public class SinglePeopleDirectoryQuerier {
     @NeededForTesting
     public SinglePeopleDirectoryQuerier(
             @NonNull Context context, @NonNull PeopleCacheRepository cacheRepository) {
-        mContext = context.getApplicationContext();
+        mContext = context;
         mCacheRepository = cacheRepository;
     }
 

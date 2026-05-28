@@ -65,6 +65,7 @@ import org.junit.runner.RunWith;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -183,7 +184,7 @@ public class PeopleProviderDelegateTest {
                         mPrefetchDb,
                         mPrefetcher,
                         mQueryDispatcher,
-                        mPrefetchingQueue,
+                        () -> mPrefetchingQueue,
                         mDirectoryExecutor);
         mDelegate.onCreate();
     }

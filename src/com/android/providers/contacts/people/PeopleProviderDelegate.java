@@ -29,6 +29,7 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Trace;
 import android.provider.PeopleContract;
+import java.util.function.Supplier;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.PeopleCacheRepository;
@@ -67,8 +68,9 @@ public class PeopleProviderDelegate {
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleDirectoryQueryDispatcher mQueryDispatcher;
     private final PeopleDirectoryPrefetcher mPrefetcher;
-    private final PrefetchingQueue mPrefetchingQueue;
     private final ExecutorService mDirectoryExecutor;
+    private final Supplier<PrefetchingQueue> mPrefetchingQueueSupplier;
+    private PrefetchingQueue mPrefetchingQueue;
 
     private BroadcastReceiver mPackageChangeReceiver;
 
@@ -84,17 +86,24 @@ public class PeopleProviderDelegate {
             @NonNull PeopleCacheRepository prefetchDb,
             @NonNull PeopleDirectoryPrefetcher prefetcher,
             @NonNull PeopleDirectoryQueryDispatcher queryDispatcher,
-            @NonNull PrefetchingQueue prefetchingQueue,
+            @NonNull Supplier<PrefetchingQueue> prefetchingQueueSupplier,
             @NonNull ExecutorService directoryExecutor) {
-        mContext = context.getApplicationContext();
+        mContext = context;
         mDirectoryManager = directoryManager;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
         mPrefetchDb = prefetchDb;
         mPrefetcher = prefetcher;
         mQueryDispatcher = queryDispatcher;
-        mPrefetchingQueue = prefetchingQueue;
+        mPrefetchingQueueSupplier = prefetchingQueueSupplier;
         mDirectoryExecutor = directoryExecutor;
+    }
+
+    private synchronized PrefetchingQueue getPrefetchingQueue() {
+        if (mPrefetchingQueue == null) {
+            mPrefetchingQueue = mPrefetchingQueueSupplier.get();
+        }
+        return mPrefetchingQueue;
     }
 
     public boolean onCreate() {
@@ -147,6 +156,9 @@ public class PeopleProviderDelegate {
     }
 
     public void shutdown() {
+        if (mPrefetchingQueue != null) {
+            mPrefetchingQueue.shutdown();
+        }
         if (mPrefetchDb != null) {
             mPrefetchDb.close();
         }
@@ -227,7 +239,7 @@ public class PeopleProviderDelegate {
                 if (Log.isLoggable(TAG, Log.DEBUG)) {
                     Log.d(TAG, "Empty refresh, pushing to prefetch queue for " + callingPackage);
                 }
-                mPrefetchingQueue.push(directory);
+                getPrefetchingQueue().push(directory);
                 return true;
             }
             Uri directoryUri =

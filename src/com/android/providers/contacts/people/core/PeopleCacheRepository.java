@@ -67,7 +67,7 @@ public class PeopleCacheRepository {
     @NonNull
     public static synchronized PeopleCacheRepository getInstance(@NonNull Context context) {
         if (sInstance == null) {
-            sInstance = new PeopleCacheRepository(context.getApplicationContext());
+            sInstance = new PeopleCacheRepository(context);
         }
         return sInstance;
     }

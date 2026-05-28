@@ -74,7 +74,7 @@ public class PrefetchingQueue {
     private static final long INITIAL_BACKOFF_MS = 30_000L; // 30 seconds
     private static final long MAX_BACKOFF_MS = 300_000L; // 5 minutes
 
-    private final Context mApplicationContext;
+    private final Context mContext;
     private final ActivityManager mActivityManager;
     private final Consumer<PeopleDirectoryInfo> mProcessTask;
 
@@ -98,8 +98,8 @@ public class PrefetchingQueue {
      */
     public PrefetchingQueue(
             @NonNull Context context, @NonNull Consumer<PeopleDirectoryInfo> processTask) {
-        mApplicationContext = context.getApplicationContext();
-        mActivityManager = mApplicationContext.getSystemService(ActivityManager.class);
+        mContext = context;
+        mActivityManager = mContext.getSystemService(ActivityManager.class);
         mProcessTask = processTask;
 
         mHandlerThread = new HandlerThread("PrefetchQueueThread");

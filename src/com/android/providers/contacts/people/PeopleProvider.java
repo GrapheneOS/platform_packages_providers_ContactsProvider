@@ -47,6 +47,7 @@ import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -102,20 +103,23 @@ public class PeopleProvider extends ContentProvider {
                 new PeopleDirectoryQueryDispatcher(
                         mQueryExecutor, singleDirectoryQuerier, notificationDependencyManager);
 
-        PrefetchingQueue prefetchingQueue =
-                new PrefetchingQueue(
-                        context,
-                        directory -> {
-                            if (Log.isLoggable(TAG, Log.DEBUG)) {
-                                Log.d(TAG, "Prefetching directory: " + directory.packageName);
-                            }
-                            Trace.beginSection("PeopleProvider.prefetchDirectory");
-                            try {
-                                prefetcher.prefetchDirectory(directory);
-                            } finally {
-                                Trace.endSection();
-                            }
-                        });
+        Supplier<PrefetchingQueue> prefetchingQueueSupplier =
+                () ->
+                        new PrefetchingQueue(
+                                context,
+                                directory -> {
+                                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                                        Log.d(
+                                                TAG,
+                                                "Prefetching directory: " + directory.packageName);
+                                    }
+                                    Trace.beginSection("PeopleProvider.prefetchDirectory");
+                                    try {
+                                        prefetcher.prefetchDirectory(directory);
+                                    } finally {
+                                        Trace.endSection();
+                                    }
+                                });
 
         mDelegate =
                 new PeopleProviderDelegate(
@@ -126,7 +130,7 @@ public class PeopleProvider extends ContentProvider {
                         prefetchDb,
                         prefetcher,
                         queryDispatcher,
-                        prefetchingQueue,
+                        prefetchingQueueSupplier,
                         mDirectoryExecutor);
 
         return mDelegate.onCreate();
