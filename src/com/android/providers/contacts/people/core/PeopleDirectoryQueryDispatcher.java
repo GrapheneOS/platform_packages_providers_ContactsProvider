@@ -21,6 +21,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.provider.PeopleContract;
 import android.util.Log;
 
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
@@ -132,11 +133,11 @@ public class PeopleDirectoryQueryDispatcher {
 
         // 5. Populate cursor notification extras metadata context
         Bundle extras = new Bundle();
-        // TODO (b/461859503): move the hardcoded string to PeopleContract. We don't use
-        // setNotificationUri because the setNotificationUri API seems to have a bug
-        // (b/37056032), OR may not be used for the intended purpose, where the result cursor's
-        // getNotificationUri in a different process would not get the set URI (it will get null).
-        extras.putParcelable("notification_uri", notificationUri);
+        // We don't use setNotificationUri because the setNotificationUri API seems to have a
+        // bug (b/37056032), OR may not be used for the intended purpose, where the result
+        // cursor's getNotificationUri in a different process would not get the set URI (it will
+        // get null).
+        extras.putParcelable(PeopleContract.EXTRA_NOTIFICATION_URI, notificationUri);
         resultCursor.setExtras(extras);
 
         if (Log.isLoggable(TAG, Log.DEBUG)) {
