@@ -30,6 +30,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -167,5 +168,48 @@ public class QueryArgsUtilTest {
                 QueryArgsUtil.extractDirectoryQueryTargets(args, pkgs -> Collections.emptyList());
 
         assertNull(result);
+    }
+
+    @Test
+    public void extractSingleQueryTargetPackage_emptyQueries_throwsException() {
+        Bundle args = new PeopleContract.Persons.Query.Builder().build();
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> QueryArgsUtil.extractSingleQueryTargetPackage(args));
+    }
+
+    @Test
+    public void extractSingleQueryTargetPackage_multipleQueries_throwsException() {
+        Bundle args =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(PKG_1, List.of("key_pkg1"))
+                        .addLookupQuery(PKG_2, List.of("key_pkg2"))
+                        .build();
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> QueryArgsUtil.extractSingleQueryTargetPackage(args));
+    }
+
+    @Test
+    public void extractSingleQueryTargetPackage_missingPackage_throwsException() {
+        // Put empty query without package name
+        Bundle query = new Bundle();
+        Bundle args = new Bundle();
+        args.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> QueryArgsUtil.extractSingleQueryTargetPackage(args));
+    }
+
+    @Test
+    public void extractSingleQueryTargetPackage_success() {
+        Bundle args =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(PKG_1, List.of("key_pkg1"))
+                        .build();
+        String result = QueryArgsUtil.extractSingleQueryTargetPackage(args);
+        assertEquals(PKG_1, result);
     }
 }

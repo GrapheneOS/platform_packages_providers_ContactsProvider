@@ -18,13 +18,17 @@ package com.android.providers.contacts.people;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Trace;
@@ -175,7 +179,7 @@ public class PeopleProviderDelegate {
             @Nullable CancellationSignal cancellationSignal) {
         Trace.beginSection("PeopleProviderDelegate.query");
         try {
-            // TODO (b/461859503): check permissions
+            enforceReadContactsPermission();
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(
                         TAG,
@@ -257,6 +261,103 @@ public class PeopleProviderDelegate {
         } finally {
             Trace.endSection();
         }
+    }
+
+    public Bundle call(
+            @NonNull String callingPackage,
+            @Nullable String method,
+            @Nullable String arg,
+            @Nullable Bundle extras) {
+        if (method == null
+                || !PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT.equals(method)) {
+            Log.w(TAG, "Unsupported call method: " + method);
+            return null;
+        }
+        if (extras == null) {
+            throw new IllegalArgumentException("Extras bundle cannot be null");
+        }
+        enforceReadContactsPermission();
+
+        // Parse query and interaction variables
+        String interactionType =
+                extras.getString(PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE);
+        if (interactionType == null) {
+            throw new IllegalArgumentException("Missing interaction type");
+        }
+        Bundle queryArgs =
+                extras.getParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, Bundle.class);
+        if (queryArgs == null) {
+            throw new IllegalArgumentException("Query arguments bundle cannot be null");
+        }
+        // TODO (b/461859503): do more checks on query args: number of selection values, etc.
+        // Some query arg utility functions should be moved to PeopleContract.
+        String targetPackage = QueryArgsUtil.extractSingleQueryTargetPackage(queryArgs);
+
+        // Enforce that the target package is a registered People Directory
+        List<PeopleDirectoryInfo> matchedDirs =
+                mDirectoryManager.getDirectoryInfosByPackageNames(List.of(targetPackage));
+        if (matchedDirs == null || matchedDirs.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Target package '"
+                            + targetPackage
+                            + "' is not a recognized People Directory app.");
+        }
+
+        PendingIntent pendingIntent =
+                createSecureInteractionIntent(
+                        targetPackage, interactionType, queryArgs, callingPackage);
+
+        Bundle result = new Bundle();
+        result.putParcelable(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT, pendingIntent);
+        return result;
+    }
+
+    private PendingIntent createSecureInteractionIntent(
+            @NonNull String targetPackage,
+            @NonNull String interactionType,
+            @NonNull Bundle queryArgs,
+            @NonNull String callingPackage) {
+        Intent intent = new Intent(PeopleContract.Intents.ACTION_START_PEOPLE_INTERACTION);
+        intent.setPackage(targetPackage);
+        intent.putExtra(PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE, interactionType);
+        intent.putExtra(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        // Verify that the target app can accept the Intent
+        List<ResolveInfo> resolveInfos =
+                mContext.getPackageManager()
+                        .queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0));
+        if (resolveInfos == null || resolveInfos.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Target package '"
+                            + targetPackage
+                            + "' does not expose any Activity declared to handle the interaction"
+                            + " intent.");
+        }
+
+        // TODO (b/40013994): make this ONE_SHOT maybe.
+
+        // Mint the sealed FLAG_IMMUTABLE PendingIntent under system permission identity.
+        // According to PendingIntent documentation, FLAG_UPDATE_CURRENT is important to ensure
+        // that the system does not reuse a past PendingIntent that only has different extras.
+        long identityToken = Binder.clearCallingIdentity();
+        try {
+            return PendingIntent.getActivity(
+                    mContext,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        } finally {
+            Binder.restoreCallingIdentity(identityToken);
+        }
+    }
+
+    private void enforceReadContactsPermission() {
+        // TODO (b/461859503): exact permission rules are TBD. Maybe move permission enforcement to
+        // manifest.
+        mContext.enforceCallingOrSelfPermission(
+                android.Manifest.permission.READ_CONTACTS,
+                "READ_CONTACTS permission required to access People Provider");
     }
 
     public String getType(Uri uri) {
