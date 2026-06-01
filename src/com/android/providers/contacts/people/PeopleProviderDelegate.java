@@ -368,7 +368,7 @@ public class PeopleProviderDelegate {
         return switch (type) {
             case PeopleProviderUriType.PERSON -> PeopleContract.Persons.CONTENT_TYPE;
             case PeopleProviderUriType.GROUP -> PeopleContract.Groups.CONTENT_TYPE;
-            // TODO (b/461859503): add content type for Directory case
+            case PeopleProviderUriType.DIRECTORIES -> PeopleContract.Directory.CONTENT_TYPE;
             default -> null;
         };
     }
