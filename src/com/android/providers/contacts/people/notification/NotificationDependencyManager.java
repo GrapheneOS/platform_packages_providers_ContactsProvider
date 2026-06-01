@@ -100,11 +100,8 @@ public class NotificationDependencyManager {
     @NeededForTesting
     public Uri generateNotificationUri() {
         Uri notificationUri =
-                // TODO(b/461859503): Add "com.android.people/notification" URI to PeopleContract to
-                // avoid hardcoded string here
-                PeopleContract.AUTHORITY_URI
+                PeopleContract.CONTENT_NOTIFICATION_URI
                         .buildUpon()
-                        .appendPath("notification")
                         .appendPath(UUID.randomUUID().toString())
                         .build();
         mNotificationUriData.put(notificationUri, new NotificationMetadata());
