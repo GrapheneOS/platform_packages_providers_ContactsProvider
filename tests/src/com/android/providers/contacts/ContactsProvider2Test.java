@@ -19,6 +19,7 @@ package com.android.providers.contacts;
 import static com.android.providers.contacts.TestUtils.cv;
 import static com.android.providers.contacts.TestUtils.dumpCursor;
 
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.when;
 
@@ -53,6 +54,7 @@ import android.provider.ContactsContract.CommonDataKinds.Contactables;
 import android.provider.ContactsContract.CommonDataKinds.Email;
 import android.provider.ContactsContract.CommonDataKinds.GroupMembership;
 import android.provider.ContactsContract.CommonDataKinds.Im;
+import android.provider.ContactsContract.CommonDataKinds.Note;
 import android.provider.ContactsContract.CommonDataKinds.Organization;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.provider.ContactsContract.CommonDataKinds.Photo;
@@ -113,6 +115,7 @@ import com.android.providers.contacts.testutil.DeletedContactUtil;
 import com.android.providers.contacts.testutil.RawContactUtil;
 import com.android.providers.contacts.testutil.TestUtil;
 import com.android.providers.contacts.util.NullContentProvider;
+import com.android.providers.contacts.util.PccUtils;
 import com.android.providers.contacts.util.PhoneAccountHandleMigrationUtils;
 import com.android.providers.contacts.util.UserUtils;
 
@@ -125,6 +128,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.Mock;
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -168,11 +172,11 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
 
     private int mOldMinMatch1;
     private int mOldMinMatch2;
-
-    ContactsDatabaseHelper mMockContactsDatabaseHelper;
     private ContactsProvider2 mContactsProvider2;
     private ContactsDatabaseHelper mDbHelper;
     private BroadcastReceiver mBroadcastReceiver;
+
+    @Mock private ContactsProvider2.PccUidChecker mMockPccUidChecker;
 
     @Before
     @Override
@@ -186,6 +190,7 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
         PhoneNumberUtils.setMinMatchForTest(MIN_MATCH);
         mDbHelper.setMinMatchForTest(MIN_MATCH);
         assertNotNull(mDbHelper);
+        mContactsProvider2.setPccUidCheckerForTest(mMockPccUidChecker);
     }
 
     @After
@@ -271,9 +276,24 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 = mContactsProvider2.getContactsDatabaseHelperForTest();
 
         // Mock SubscriptionManager
-        SubscriptionInfo subscriptionInfo = new SubscriptionInfo(
-                TEST_PHONE_ACCOUNT_HANDLE_SUB_ID_INT, TEST_PHONE_ACCOUNT_HANDLE_ICC_ID1,
-                        1, "a", "b", 1, 1, "test", 1, null, null, null, null, false, null, null);
+        SubscriptionInfo subscriptionInfo = new SubscriptionInfo.Builder()
+                .setId(TEST_PHONE_ACCOUNT_HANDLE_SUB_ID_INT)
+                .setIccId(TEST_PHONE_ACCOUNT_HANDLE_ICC_ID1)
+                .setSimSlotIndex(1)
+                .setDisplayName("a")
+                .setCarrierName("b")
+                .setDisplayNameSource(1)
+                .setIconTint(1)
+                .setNumber("test")
+                .setDataRoaming(1)
+                .setIcon(null)
+                .setMcc(null)
+                .setMnc(null)
+                .setCountryIso(null)
+                .setEmbedded(false)
+                .setNativeAccessRules(null)
+                .setCardString(null)
+                .build();
         when(mSubscriptionManager.getActiveSubscriptionInfo(
                 eq(TEST_PHONE_ACCOUNT_HANDLE_SUB_ID_INT))).thenReturn(subscriptionInfo);
 
@@ -331,9 +351,24 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 = mContactsProvider2.getContactsDatabaseHelperForTest();
 
         // Mock SubscriptionManager
-        SubscriptionInfo subscriptionInfo = new SubscriptionInfo(
-                TEST_PHONE_ACCOUNT_HANDLE_SUB_ID_INT, TEST_PHONE_ACCOUNT_HANDLE_ICC_ID1,
-                        1, "a", "b", 1, 1, "test", 1, null, null, null, null, false, null, null);
+        SubscriptionInfo subscriptionInfo = new SubscriptionInfo.Builder()
+                .setId(TEST_PHONE_ACCOUNT_HANDLE_SUB_ID_INT)
+                .setIccId(TEST_PHONE_ACCOUNT_HANDLE_ICC_ID1)
+                .setSimSlotIndex(1)
+                .setDisplayName("a")
+                .setCarrierName("b")
+                .setDisplayNameSource(1)
+                .setIconTint(1)
+                .setNumber("test")
+                .setDataRoaming(1)
+                .setIcon(null)
+                .setMcc(null)
+                .setMnc(null)
+                .setCountryIso(null)
+                .setEmbedded(false)
+                .setNativeAccessRules(null)
+                .setCardString(null)
+                .build();
         List<SubscriptionInfo> subscriptionInfoList = new ArrayList<>();
         subscriptionInfoList.add(subscriptionInfo);
         when(mSubscriptionManager.getAllSubscriptionInfoList()).thenReturn(subscriptionInfoList);
@@ -450,228 +485,285 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
+    public void testQuery_directoryAuthorityWithUserId_throwsException() {
+        SQLiteDatabase db = mDbHelper.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put(Directory.PACKAGE_NAME, "test.package");
+        values.put(Directory.DIRECTORY_AUTHORITY, "10@authority");
+        values.put(Directory.TYPE_RESOURCE_ID, 1);
+        long directoryId = db.insert("directories", null, values);
+
+        Uri queryUri =
+                Contacts.CONTENT_URI
+                        .buildUpon()
+                        .appendQueryParameter(
+                                ContactsContract.DIRECTORY_PARAM_KEY, String.valueOf(directoryId))
+                        .build();
+
+        try {
+            mResolver.query(queryUri, null, null, null, null);
+            fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Directory authority must not contain a userId", e.getMessage());
+        } finally {
+            // Clean up
+            db.delete("directories", Directory._ID + "=" + directoryId, null);
+        }
+    }
+
+    @Test
     public void testContactsProjection() {
-        assertProjection(Contacts.CONTENT_URI, new String[]{
-                Contacts._ID,
-                Contacts.DISPLAY_NAME_PRIMARY,
-                Contacts.DISPLAY_NAME_ALTERNATIVE,
-                Contacts.DISPLAY_NAME_SOURCE,
-                Contacts.PHONETIC_NAME,
-                Contacts.PHONETIC_NAME_STYLE,
-                Contacts.SORT_KEY_PRIMARY,
-                Contacts.SORT_KEY_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                Contacts.LAST_TIME_CONTACTED,
-                Contacts.TIMES_CONTACTED,
-                Contacts.STARRED,
-                Contacts.PINNED,
-                Contacts.IN_DEFAULT_DIRECTORY,
-                Contacts.IN_VISIBLE_GROUP,
-                Contacts.PHOTO_ID,
-                Contacts.PHOTO_FILE_ID,
-                Contacts.PHOTO_URI,
-                Contacts.PHOTO_THUMBNAIL_URI,
-                Contacts.CUSTOM_RINGTONE,
-                Contacts.HAS_PHONE_NUMBER,
-                Contacts.SEND_TO_VOICEMAIL,
-                Contacts.IS_USER_PROFILE,
-                Contacts.LOOKUP_KEY,
-                Contacts.NAME_RAW_CONTACT_ID,
-                Contacts.CONTACT_PRESENCE,
-                Contacts.CONTACT_CHAT_CAPABILITY,
-                Contacts.CONTACT_STATUS,
-                Contacts.CONTACT_STATUS_TIMESTAMP,
-                Contacts.CONTACT_STATUS_RES_PACKAGE,
-                Contacts.CONTACT_STATUS_LABEL,
-                Contacts.CONTACT_STATUS_ICON,
-                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.IS_USER_PROFILE,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.NAME_RAW_CONTACT_ID,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
+        assertProjection(Contacts.CONTENT_URI, projection.toArray(new String[0]));
     }
 
     @Test
     public void testContactsStrequentProjection() {
-        assertProjection(Contacts.CONTENT_STREQUENT_URI, new String[]{
-                Contacts._ID,
-                Contacts.DISPLAY_NAME_PRIMARY,
-                Contacts.DISPLAY_NAME_ALTERNATIVE,
-                Contacts.DISPLAY_NAME_SOURCE,
-                Contacts.PHONETIC_NAME,
-                Contacts.PHONETIC_NAME_STYLE,
-                Contacts.SORT_KEY_PRIMARY,
-                Contacts.SORT_KEY_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                Contacts.LAST_TIME_CONTACTED,
-                Contacts.TIMES_CONTACTED,
-                Contacts.STARRED,
-                Contacts.PINNED,
-                Contacts.IN_DEFAULT_DIRECTORY,
-                Contacts.IN_VISIBLE_GROUP,
-                Contacts.PHOTO_ID,
-                Contacts.PHOTO_FILE_ID,
-                Contacts.PHOTO_URI,
-                Contacts.PHOTO_THUMBNAIL_URI,
-                Contacts.CUSTOM_RINGTONE,
-                Contacts.HAS_PHONE_NUMBER,
-                Contacts.SEND_TO_VOICEMAIL,
-                Contacts.IS_USER_PROFILE,
-                Contacts.LOOKUP_KEY,
-                Contacts.NAME_RAW_CONTACT_ID,
-                Contacts.CONTACT_PRESENCE,
-                Contacts.CONTACT_CHAT_CAPABILITY,
-                Contacts.CONTACT_STATUS,
-                Contacts.CONTACT_STATUS_TIMESTAMP,
-                Contacts.CONTACT_STATUS_RES_PACKAGE,
-                Contacts.CONTACT_STATUS_LABEL,
-                Contacts.CONTACT_STATUS_ICON,
-                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
-                DataUsageStatColumns.LR_TIMES_USED,
-                DataUsageStatColumns.LR_LAST_TIME_USED,
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.IS_USER_PROFILE,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.NAME_RAW_CONTACT_ID,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
+                                DataUsageStatColumns.LR_TIMES_USED,
+                                DataUsageStatColumns.LR_LAST_TIME_USED));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
+        assertProjection(Contacts.CONTENT_STREQUENT_URI, projection.toArray(new String[0]));
     }
 
     @Test
     public void testContactsStrequentPhoneOnlyProjection() {
-        assertProjection(Contacts.CONTENT_STREQUENT_URI.buildUpon()
-                    .appendQueryParameter(ContactsContract.STREQUENT_PHONE_ONLY, "true").build(),
-                new String[] {
-                Contacts._ID,
-                Contacts.DISPLAY_NAME_PRIMARY,
-                Contacts.DISPLAY_NAME_ALTERNATIVE,
-                Contacts.DISPLAY_NAME_SOURCE,
-                Contacts.PHONETIC_NAME,
-                Contacts.PHONETIC_NAME_STYLE,
-                Contacts.SORT_KEY_PRIMARY,
-                Contacts.SORT_KEY_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                Contacts.LAST_TIME_CONTACTED,
-                Contacts.TIMES_CONTACTED,
-                Contacts.STARRED,
-                Contacts.PINNED,
-                Contacts.IN_DEFAULT_DIRECTORY,
-                Contacts.IN_VISIBLE_GROUP,
-                Contacts.PHOTO_ID,
-                Contacts.PHOTO_FILE_ID,
-                Contacts.PHOTO_URI,
-                Contacts.PHOTO_THUMBNAIL_URI,
-                Contacts.CUSTOM_RINGTONE,
-                Contacts.HAS_PHONE_NUMBER,
-                Contacts.SEND_TO_VOICEMAIL,
-                Contacts.IS_USER_PROFILE,
-                Contacts.LOOKUP_KEY,
-                Contacts.NAME_RAW_CONTACT_ID,
-                Contacts.CONTACT_PRESENCE,
-                Contacts.CONTACT_CHAT_CAPABILITY,
-                Contacts.CONTACT_STATUS,
-                Contacts.CONTACT_STATUS_TIMESTAMP,
-                Contacts.CONTACT_STATUS_RES_PACKAGE,
-                Contacts.CONTACT_STATUS_LABEL,
-                Contacts.CONTACT_STATUS_ICON,
-                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
-                DataUsageStatColumns.LR_TIMES_USED,
-                DataUsageStatColumns.LR_LAST_TIME_USED,
-                Phone.NUMBER,
-                Phone.TYPE,
-                Phone.LABEL,
-                Phone.IS_SUPER_PRIMARY,
-                Phone.CONTACT_ID
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.IS_USER_PROFILE,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.NAME_RAW_CONTACT_ID,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
+                                DataUsageStatColumns.LR_TIMES_USED,
+                                DataUsageStatColumns.LR_LAST_TIME_USED,
+                                Phone.NUMBER,
+                                Phone.TYPE,
+                                Phone.LABEL,
+                                Phone.IS_SUPER_PRIMARY,
+                                Phone.CONTACT_ID));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
+        assertProjection(
+                Contacts.CONTENT_STREQUENT_URI
+                        .buildUpon()
+                        .appendQueryParameter(ContactsContract.STREQUENT_PHONE_ONLY, "true")
+                        .build(),
+                projection.toArray(new String[0]));
     }
 
     @Test
     public void testContactsWithSnippetProjection() {
-        assertProjection(Contacts.CONTENT_FILTER_URI.buildUpon().appendPath("nothing").build(),
-            new String[]{
-                Contacts._ID,
-                Contacts.DISPLAY_NAME_PRIMARY,
-                Contacts.DISPLAY_NAME_ALTERNATIVE,
-                Contacts.DISPLAY_NAME_SOURCE,
-                Contacts.PHONETIC_NAME,
-                Contacts.PHONETIC_NAME_STYLE,
-                Contacts.SORT_KEY_PRIMARY,
-                Contacts.SORT_KEY_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                Contacts.LAST_TIME_CONTACTED,
-                Contacts.TIMES_CONTACTED,
-                Contacts.STARRED,
-                Contacts.PINNED,
-                Contacts.IN_DEFAULT_DIRECTORY,
-                Contacts.IN_VISIBLE_GROUP,
-                Contacts.PHOTO_ID,
-                Contacts.PHOTO_FILE_ID,
-                Contacts.PHOTO_URI,
-                Contacts.PHOTO_THUMBNAIL_URI,
-                Contacts.CUSTOM_RINGTONE,
-                Contacts.HAS_PHONE_NUMBER,
-                Contacts.SEND_TO_VOICEMAIL,
-                Contacts.IS_USER_PROFILE,
-                Contacts.LOOKUP_KEY,
-                Contacts.NAME_RAW_CONTACT_ID,
-                Contacts.CONTACT_PRESENCE,
-                Contacts.CONTACT_CHAT_CAPABILITY,
-                Contacts.CONTACT_STATUS,
-                Contacts.CONTACT_STATUS_TIMESTAMP,
-                Contacts.CONTACT_STATUS_RES_PACKAGE,
-                Contacts.CONTACT_STATUS_LABEL,
-                Contacts.CONTACT_STATUS_ICON,
-                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
-                SearchSnippets.SNIPPET,
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.IS_USER_PROFILE,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.NAME_RAW_CONTACT_ID,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
+                                SearchSnippets.SNIPPET));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
+        assertProjection(
+                Contacts.CONTENT_FILTER_URI.buildUpon().appendPath("nothing").build(),
+                projection.toArray(new String[0]));
     }
 
     @Test
     public void testRawContactsProjection() {
-        assertProjection(RawContacts.CONTENT_URI, new String[]{
-                RawContacts._ID,
-                RawContacts.CONTACT_ID,
-                RawContacts.ACCOUNT_NAME,
-                RawContacts.ACCOUNT_TYPE,
-                RawContacts.DATA_SET,
-                RawContacts.ACCOUNT_TYPE_AND_DATA_SET,
-                RawContacts.SOURCE_ID,
-                RawContacts.BACKUP_ID,
-                RawContacts.VERSION,
-                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
-                RawContacts.DIRTY,
-                RawContacts.METADATA_DIRTY,
-                RawContacts.DELETED,
-                RawContacts.DISPLAY_NAME_PRIMARY,
-                RawContacts.DISPLAY_NAME_ALTERNATIVE,
-                RawContacts.DISPLAY_NAME_SOURCE,
-                RawContacts.PHONETIC_NAME,
-                RawContacts.PHONETIC_NAME_STYLE,
-                RawContacts.SORT_KEY_PRIMARY,
-                RawContacts.SORT_KEY_ALTERNATIVE,
-                RawContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                RawContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                RawContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                RawContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                RawContacts.TIMES_CONTACTED,
-                RawContacts.LAST_TIME_CONTACTED,
-                RawContacts.CUSTOM_RINGTONE,
-                RawContacts.SEND_TO_VOICEMAIL,
-                RawContacts.STARRED,
-                RawContacts.PINNED,
-                RawContacts.AGGREGATION_MODE,
-                RawContacts.SYNC1,
-                RawContacts.SYNC2,
-                RawContacts.SYNC3,
-                RawContacts.SYNC4,
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                RawContacts._ID,
+                                RawContacts.CONTACT_ID,
+                                RawContacts.ACCOUNT_NAME,
+                                RawContacts.ACCOUNT_TYPE,
+                                RawContacts.DATA_SET,
+                                RawContacts.ACCOUNT_TYPE_AND_DATA_SET,
+                                RawContacts.SOURCE_ID,
+                                RawContacts.BACKUP_ID,
+                                RawContacts.VERSION,
+                                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
+                                RawContacts.DIRTY,
+                                RawContacts.METADATA_DIRTY,
+                                RawContacts.DELETED,
+                                RawContacts.DISPLAY_NAME_PRIMARY,
+                                RawContacts.DISPLAY_NAME_ALTERNATIVE,
+                                RawContacts.DISPLAY_NAME_SOURCE,
+                                RawContacts.PHONETIC_NAME,
+                                RawContacts.PHONETIC_NAME_STYLE,
+                                RawContacts.SORT_KEY_PRIMARY,
+                                RawContacts.SORT_KEY_ALTERNATIVE,
+                                RawContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                RawContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                RawContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                RawContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                RawContacts.TIMES_CONTACTED,
+                                RawContacts.LAST_TIME_CONTACTED,
+                                RawContacts.CUSTOM_RINGTONE,
+                                RawContacts.SEND_TO_VOICEMAIL,
+                                RawContacts.STARRED,
+                                RawContacts.PINNED,
+                                RawContacts.AGGREGATION_MODE,
+                                RawContacts.SYNC1,
+                                RawContacts.SYNC2,
+                                RawContacts.SYNC3,
+                                RawContacts.SYNC4));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(RawContacts.COLOR);
+        }
+        assertProjection(RawContacts.CONTENT_URI, projection.toArray(new String[0]));
     }
 
     @Test
+    @RequiresFlagsDisabled(Flags.FLAG_RESTRICT_PII_DATA_URI_COLUMNS)
     public void testDataProjection() {
         assertProjection(Data.CONTENT_URI, new String[]{
                 Data._ID,
@@ -763,309 +855,431 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
+    @RequiresFlagsEnabled(Flags.FLAG_RESTRICT_PII_DATA_URI_COLUMNS)
+    public void testDataProjectionRestricted() {
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Data._ID,
+                                Data.RAW_CONTACT_ID,
+                                Data.HASH_ID,
+                                Data.DATA_VERSION,
+                                Data.IS_PRIMARY,
+                                Data.IS_SUPER_PRIMARY,
+                                Data.RES_PACKAGE,
+                                Data.MIMETYPE,
+                                Data.DATA1,
+                                Data.DATA2,
+                                Data.DATA3,
+                                Data.DATA4,
+                                Data.DATA5,
+                                Data.DATA6,
+                                Data.DATA7,
+                                Data.DATA8,
+                                Data.DATA9,
+                                Data.DATA10,
+                                Data.DATA11,
+                                Data.DATA12,
+                                Data.DATA13,
+                                Data.DATA14,
+                                Data.DATA15,
+                                Data.CARRIER_PRESENCE,
+                                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
+                                Data.PREFERRED_PHONE_ACCOUNT_ID,
+                                Data.SYNC1,
+                                Data.SYNC2,
+                                Data.SYNC3,
+                                Data.SYNC4,
+                                Data.CONTACT_ID,
+                                Data.PRESENCE,
+                                Data.CHAT_CAPABILITY,
+                                Data.STATUS,
+                                Data.STATUS_TIMESTAMP,
+                                Data.STATUS_RES_PACKAGE,
+                                Data.STATUS_LABEL,
+                                Data.STATUS_ICON,
+                                Data.TIMES_USED,
+                                Data.LAST_TIME_USED,
+                                RawContacts.DATA_SET,
+                                RawContacts.SOURCE_ID,
+                                RawContacts.BACKUP_ID,
+                                RawContacts.VERSION,
+                                RawContacts.DIRTY,
+                                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.NAME_RAW_CONTACT_ID,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
+                                GroupMembership.GROUP_SOURCE_ID));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
+        assertProjection(Data.CONTENT_URI, projection.toArray(new String[0]));
+    }
+
+    @Test
     public void testDistinctDataProjection() {
-        assertProjection(Phone.CONTENT_FILTER_URI.buildUpon().appendPath("123").build(),
-            new String[]{
-                Data._ID,
-                Data.HASH_ID,
-                Data.DATA_VERSION,
-                Data.IS_PRIMARY,
-                Data.IS_SUPER_PRIMARY,
-                Data.RES_PACKAGE,
-                Data.MIMETYPE,
-                Data.DATA1,
-                Data.DATA2,
-                Data.DATA3,
-                Data.DATA4,
-                Data.DATA5,
-                Data.DATA6,
-                Data.DATA7,
-                Data.DATA8,
-                Data.DATA9,
-                Data.DATA10,
-                Data.DATA11,
-                Data.DATA12,
-                Data.DATA13,
-                Data.DATA14,
-                Data.DATA15,
-                Data.CARRIER_PRESENCE,
-                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
-                Data.PREFERRED_PHONE_ACCOUNT_ID,
-                Data.SYNC1,
-                Data.SYNC2,
-                Data.SYNC3,
-                Data.SYNC4,
-                Data.CONTACT_ID,
-                Data.PRESENCE,
-                Data.CHAT_CAPABILITY,
-                Data.STATUS,
-                Data.STATUS_TIMESTAMP,
-                Data.STATUS_RES_PACKAGE,
-                Data.STATUS_LABEL,
-                Data.STATUS_ICON,
-                Data.TIMES_USED,
-                Data.LAST_TIME_USED,
-                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
-                Contacts._ID,
-                Contacts.DISPLAY_NAME_PRIMARY,
-                Contacts.DISPLAY_NAME_ALTERNATIVE,
-                Contacts.DISPLAY_NAME_SOURCE,
-                Contacts.PHONETIC_NAME,
-                Contacts.PHONETIC_NAME_STYLE,
-                Contacts.SORT_KEY_PRIMARY,
-                Contacts.SORT_KEY_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                Contacts.LAST_TIME_CONTACTED,
-                Contacts.TIMES_CONTACTED,
-                Contacts.STARRED,
-                Contacts.PINNED,
-                Contacts.IN_DEFAULT_DIRECTORY,
-                Contacts.IN_VISIBLE_GROUP,
-                Contacts.PHOTO_ID,
-                Contacts.PHOTO_FILE_ID,
-                Contacts.PHOTO_URI,
-                Contacts.PHOTO_THUMBNAIL_URI,
-                Contacts.HAS_PHONE_NUMBER,
-                Contacts.CUSTOM_RINGTONE,
-                Contacts.SEND_TO_VOICEMAIL,
-                Contacts.LOOKUP_KEY,
-                Contacts.CONTACT_PRESENCE,
-                Contacts.CONTACT_CHAT_CAPABILITY,
-                Contacts.CONTACT_STATUS,
-                Contacts.CONTACT_STATUS_TIMESTAMP,
-                Contacts.CONTACT_STATUS_RES_PACKAGE,
-                Contacts.CONTACT_STATUS_LABEL,
-                Contacts.CONTACT_STATUS_ICON,
-                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
-                GroupMembership.GROUP_SOURCE_ID,
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Data._ID,
+                                Data.HASH_ID,
+                                Data.DATA_VERSION,
+                                Data.IS_PRIMARY,
+                                Data.IS_SUPER_PRIMARY,
+                                Data.RES_PACKAGE,
+                                Data.MIMETYPE,
+                                Data.DATA1,
+                                Data.DATA2,
+                                Data.DATA3,
+                                Data.DATA4,
+                                Data.DATA5,
+                                Data.DATA6,
+                                Data.DATA7,
+                                Data.DATA8,
+                                Data.DATA9,
+                                Data.DATA10,
+                                Data.DATA11,
+                                Data.DATA12,
+                                Data.DATA13,
+                                Data.DATA14,
+                                Data.DATA15,
+                                Data.CARRIER_PRESENCE,
+                                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
+                                Data.PREFERRED_PHONE_ACCOUNT_ID,
+                                Data.SYNC1,
+                                Data.SYNC2,
+                                Data.SYNC3,
+                                Data.SYNC4,
+                                Data.CONTACT_ID,
+                                Data.PRESENCE,
+                                Data.CHAT_CAPABILITY,
+                                Data.STATUS,
+                                Data.STATUS_TIMESTAMP,
+                                Data.STATUS_RES_PACKAGE,
+                                Data.STATUS_LABEL,
+                                Data.STATUS_ICON,
+                                Data.TIMES_USED,
+                                Data.LAST_TIME_USED,
+                                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
+                                GroupMembership.GROUP_SOURCE_ID));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
+        assertProjection(
+                Phone.CONTENT_FILTER_URI.buildUpon().appendPath("123").build(),
+                projection.toArray(new String[0]));
     }
 
     @Test
     public void testEntityProjection() {
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                Contacts.Entity._ID,
+                                Contacts.Entity.DATA_ID,
+                                Contacts.Entity.RAW_CONTACT_ID,
+                                Data.DATA_VERSION,
+                                Data.IS_PRIMARY,
+                                Data.IS_SUPER_PRIMARY,
+                                Data.RES_PACKAGE,
+                                Data.MIMETYPE,
+                                Data.DATA1,
+                                Data.DATA2,
+                                Data.DATA3,
+                                Data.DATA4,
+                                Data.DATA5,
+                                Data.DATA6,
+                                Data.DATA7,
+                                Data.DATA8,
+                                Data.DATA9,
+                                Data.DATA10,
+                                Data.DATA11,
+                                Data.DATA12,
+                                Data.DATA13,
+                                Data.DATA14,
+                                Data.DATA15,
+                                Data.CARRIER_PRESENCE,
+                                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
+                                Data.PREFERRED_PHONE_ACCOUNT_ID,
+                                Data.SYNC1,
+                                Data.SYNC2,
+                                Data.SYNC3,
+                                Data.SYNC4,
+                                Data.CONTACT_ID,
+                                Data.PRESENCE,
+                                Data.CHAT_CAPABILITY,
+                                Data.STATUS,
+                                Data.STATUS_TIMESTAMP,
+                                Data.STATUS_RES_PACKAGE,
+                                Data.STATUS_LABEL,
+                                Data.STATUS_ICON,
+                                RawContacts.ACCOUNT_NAME,
+                                RawContacts.ACCOUNT_TYPE,
+                                RawContacts.DATA_SET,
+                                RawContacts.ACCOUNT_TYPE_AND_DATA_SET,
+                                RawContacts.SOURCE_ID,
+                                RawContacts.BACKUP_ID,
+                                RawContacts.VERSION,
+                                RawContacts.DELETED,
+                                RawContacts.DIRTY,
+                                RawContacts.SYNC1,
+                                RawContacts.SYNC2,
+                                RawContacts.SYNC3,
+                                RawContacts.SYNC4,
+                                Contacts._ID,
+                                Contacts.DISPLAY_NAME_PRIMARY,
+                                Contacts.DISPLAY_NAME_ALTERNATIVE,
+                                Contacts.DISPLAY_NAME_SOURCE,
+                                Contacts.PHONETIC_NAME,
+                                Contacts.PHONETIC_NAME_STYLE,
+                                Contacts.SORT_KEY_PRIMARY,
+                                Contacts.SORT_KEY_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
+                                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
+                                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
+                                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
+                                Contacts.LAST_TIME_CONTACTED,
+                                Contacts.TIMES_CONTACTED,
+                                Contacts.STARRED,
+                                Contacts.PINNED,
+                                Contacts.IN_DEFAULT_DIRECTORY,
+                                Contacts.IN_VISIBLE_GROUP,
+                                Contacts.PHOTO_ID,
+                                Contacts.PHOTO_FILE_ID,
+                                Contacts.PHOTO_URI,
+                                Contacts.PHOTO_THUMBNAIL_URI,
+                                Contacts.CUSTOM_RINGTONE,
+                                Contacts.SEND_TO_VOICEMAIL,
+                                Contacts.IS_USER_PROFILE,
+                                Contacts.LOOKUP_KEY,
+                                Contacts.NAME_RAW_CONTACT_ID,
+                                Contacts.HAS_PHONE_NUMBER,
+                                Contacts.CONTACT_PRESENCE,
+                                Contacts.CONTACT_CHAT_CAPABILITY,
+                                Contacts.CONTACT_STATUS,
+                                Contacts.CONTACT_STATUS_TIMESTAMP,
+                                Contacts.CONTACT_STATUS_RES_PACKAGE,
+                                Contacts.CONTACT_STATUS_LABEL,
+                                Contacts.CONTACT_STATUS_ICON,
+                                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
+                                GroupMembership.GROUP_SOURCE_ID,
+                                Contacts.Entity.TIMES_USED,
+                                Contacts.Entity.LAST_TIME_USED));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(Contacts.COLOR);
+        }
         assertProjection(
-            Uri.withAppendedPath(ContentUris.withAppendedId(Contacts.CONTENT_URI, 0),
-                    Contacts.Entity.CONTENT_DIRECTORY),
-            new String[]{
-                Contacts.Entity._ID,
-                Contacts.Entity.DATA_ID,
-                Contacts.Entity.RAW_CONTACT_ID,
-                Data.DATA_VERSION,
-                Data.IS_PRIMARY,
-                Data.IS_SUPER_PRIMARY,
-                Data.RES_PACKAGE,
-                Data.MIMETYPE,
-                Data.DATA1,
-                Data.DATA2,
-                Data.DATA3,
-                Data.DATA4,
-                Data.DATA5,
-                Data.DATA6,
-                Data.DATA7,
-                Data.DATA8,
-                Data.DATA9,
-                Data.DATA10,
-                Data.DATA11,
-                Data.DATA12,
-                Data.DATA13,
-                Data.DATA14,
-                Data.DATA15,
-                Data.CARRIER_PRESENCE,
-                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
-                Data.PREFERRED_PHONE_ACCOUNT_ID,
-                Data.SYNC1,
-                Data.SYNC2,
-                Data.SYNC3,
-                Data.SYNC4,
-                Data.CONTACT_ID,
-                Data.PRESENCE,
-                Data.CHAT_CAPABILITY,
-                Data.STATUS,
-                Data.STATUS_TIMESTAMP,
-                Data.STATUS_RES_PACKAGE,
-                Data.STATUS_LABEL,
-                Data.STATUS_ICON,
-                RawContacts.ACCOUNT_NAME,
-                RawContacts.ACCOUNT_TYPE,
-                RawContacts.DATA_SET,
-                RawContacts.ACCOUNT_TYPE_AND_DATA_SET,
-                RawContacts.SOURCE_ID,
-                RawContacts.BACKUP_ID,
-                RawContacts.VERSION,
-                RawContacts.DELETED,
-                RawContacts.DIRTY,
-                RawContacts.SYNC1,
-                RawContacts.SYNC2,
-                RawContacts.SYNC3,
-                RawContacts.SYNC4,
-                Contacts._ID,
-                Contacts.DISPLAY_NAME_PRIMARY,
-                Contacts.DISPLAY_NAME_ALTERNATIVE,
-                Contacts.DISPLAY_NAME_SOURCE,
-                Contacts.PHONETIC_NAME,
-                Contacts.PHONETIC_NAME_STYLE,
-                Contacts.SORT_KEY_PRIMARY,
-                Contacts.SORT_KEY_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_LABEL_PRIMARY,
-                ContactsColumns.PHONEBOOK_BUCKET_PRIMARY,
-                ContactsColumns.PHONEBOOK_LABEL_ALTERNATIVE,
-                ContactsColumns.PHONEBOOK_BUCKET_ALTERNATIVE,
-                Contacts.LAST_TIME_CONTACTED,
-                Contacts.TIMES_CONTACTED,
-                Contacts.STARRED,
-                Contacts.PINNED,
-                Contacts.IN_DEFAULT_DIRECTORY,
-                Contacts.IN_VISIBLE_GROUP,
-                Contacts.PHOTO_ID,
-                Contacts.PHOTO_FILE_ID,
-                Contacts.PHOTO_URI,
-                Contacts.PHOTO_THUMBNAIL_URI,
-                Contacts.CUSTOM_RINGTONE,
-                Contacts.SEND_TO_VOICEMAIL,
-                Contacts.IS_USER_PROFILE,
-                Contacts.LOOKUP_KEY,
-                Contacts.NAME_RAW_CONTACT_ID,
-                Contacts.HAS_PHONE_NUMBER,
-                Contacts.CONTACT_PRESENCE,
-                Contacts.CONTACT_CHAT_CAPABILITY,
-                Contacts.CONTACT_STATUS,
-                Contacts.CONTACT_STATUS_TIMESTAMP,
-                Contacts.CONTACT_STATUS_RES_PACKAGE,
-                Contacts.CONTACT_STATUS_LABEL,
-                Contacts.CONTACT_STATUS_ICON,
-                Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
-                GroupMembership.GROUP_SOURCE_ID,
-                Contacts.Entity.TIMES_USED,
-                Contacts.Entity.LAST_TIME_USED,
-        });
+                Uri.withAppendedPath(
+                        ContentUris.withAppendedId(Contacts.CONTENT_URI, 0),
+                        Contacts.Entity.CONTENT_DIRECTORY),
+                projection.toArray(new String[0]));
     }
 
     @Test
     public void testRawEntityProjection() {
-        assertProjection(RawContactsEntity.CONTENT_URI, new String[]{
-                RawContacts.Entity.DATA_ID,
-                RawContacts._ID,
-                RawContacts.CONTACT_ID,
-                RawContacts.ACCOUNT_NAME,
-                RawContacts.ACCOUNT_TYPE,
-                RawContacts.DATA_SET,
-                RawContacts.ACCOUNT_TYPE_AND_DATA_SET,
-                RawContacts.SOURCE_ID,
-                RawContacts.BACKUP_ID,
-                RawContacts.VERSION,
-                RawContacts.DIRTY,
-                RawContacts.DELETED,
-                RawContacts.SYNC1,
-                RawContacts.SYNC2,
-                RawContacts.SYNC3,
-                RawContacts.SYNC4,
-                RawContacts.STARRED,
-                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
-                Data.DATA_VERSION,
-                Data.IS_PRIMARY,
-                Data.IS_SUPER_PRIMARY,
-                Data.RES_PACKAGE,
-                Data.MIMETYPE,
-                Data.DATA1,
-                Data.DATA2,
-                Data.DATA3,
-                Data.DATA4,
-                Data.DATA5,
-                Data.DATA6,
-                Data.DATA7,
-                Data.DATA8,
-                Data.DATA9,
-                Data.DATA10,
-                Data.DATA11,
-                Data.DATA12,
-                Data.DATA13,
-                Data.DATA14,
-                Data.DATA15,
-                Data.CARRIER_PRESENCE,
-                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
-                Data.PREFERRED_PHONE_ACCOUNT_ID,
-                Data.SYNC1,
-                Data.SYNC2,
-                Data.SYNC3,
-                Data.SYNC4,
-                GroupMembership.GROUP_SOURCE_ID,
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                RawContacts.Entity.DATA_ID,
+                                RawContacts._ID,
+                                RawContacts.CONTACT_ID,
+                                RawContacts.ACCOUNT_NAME,
+                                RawContacts.ACCOUNT_TYPE,
+                                RawContacts.DATA_SET,
+                                RawContacts.ACCOUNT_TYPE_AND_DATA_SET,
+                                RawContacts.SOURCE_ID,
+                                RawContacts.BACKUP_ID,
+                                RawContacts.VERSION,
+                                RawContacts.DIRTY,
+                                RawContacts.DELETED,
+                                RawContacts.SYNC1,
+                                RawContacts.SYNC2,
+                                RawContacts.SYNC3,
+                                RawContacts.SYNC4,
+                                RawContacts.STARRED,
+                                RawContacts.RAW_CONTACT_IS_USER_PROFILE,
+                                Data.DATA_VERSION,
+                                Data.IS_PRIMARY,
+                                Data.IS_SUPER_PRIMARY,
+                                Data.RES_PACKAGE,
+                                Data.MIMETYPE,
+                                Data.DATA1,
+                                Data.DATA2,
+                                Data.DATA3,
+                                Data.DATA4,
+                                Data.DATA5,
+                                Data.DATA6,
+                                Data.DATA7,
+                                Data.DATA8,
+                                Data.DATA9,
+                                Data.DATA10,
+                                Data.DATA11,
+                                Data.DATA12,
+                                Data.DATA13,
+                                Data.DATA14,
+                                Data.DATA15,
+                                Data.CARRIER_PRESENCE,
+                                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
+                                Data.PREFERRED_PHONE_ACCOUNT_ID,
+                                Data.SYNC1,
+                                Data.SYNC2,
+                                Data.SYNC3,
+                                Data.SYNC4,
+                                GroupMembership.GROUP_SOURCE_ID));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(RawContacts.COLOR);
+        }
+        assertProjection(RawContactsEntity.CONTENT_URI, projection.toArray(new String[0]));
     }
 
     @Test
     public void testPhoneLookupProjection() {
-        assertProjection(PhoneLookup.CONTENT_FILTER_URI.buildUpon().appendPath("123").build(),
-            new String[]{
-                PhoneLookup._ID,
-                PhoneLookup.CONTACT_ID,
-                PhoneLookup.DATA_ID,
-                PhoneLookup.LOOKUP_KEY,
-                PhoneLookup.DISPLAY_NAME_SOURCE,
-                PhoneLookup.DISPLAY_NAME,
-                PhoneLookup.DISPLAY_NAME_ALTERNATIVE,
-                PhoneLookup.PHONETIC_NAME,
-                PhoneLookup.PHONETIC_NAME_STYLE,
-                PhoneLookup.SORT_KEY_PRIMARY,
-                PhoneLookup.SORT_KEY_ALTERNATIVE,
-                PhoneLookup.LAST_TIME_CONTACTED,
-                PhoneLookup.TIMES_CONTACTED,
-                PhoneLookup.STARRED,
-                PhoneLookup.IN_DEFAULT_DIRECTORY,
-                PhoneLookup.IN_VISIBLE_GROUP,
-                PhoneLookup.PHOTO_FILE_ID,
-                PhoneLookup.PHOTO_ID,
-                PhoneLookup.PHOTO_URI,
-                PhoneLookup.PHOTO_THUMBNAIL_URI,
-                PhoneLookup.CUSTOM_RINGTONE,
-                PhoneLookup.HAS_PHONE_NUMBER,
-                PhoneLookup.SEND_TO_VOICEMAIL,
-                PhoneLookup.NUMBER,
-                PhoneLookup.TYPE,
-                PhoneLookup.LABEL,
-                PhoneLookup.NORMALIZED_NUMBER,
-                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
-                Data.PREFERRED_PHONE_ACCOUNT_ID,
-        });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                PhoneLookup._ID,
+                                PhoneLookup.CONTACT_ID,
+                                PhoneLookup.DATA_ID,
+                                PhoneLookup.LOOKUP_KEY,
+                                PhoneLookup.DISPLAY_NAME_SOURCE,
+                                PhoneLookup.DISPLAY_NAME,
+                                PhoneLookup.DISPLAY_NAME_ALTERNATIVE,
+                                PhoneLookup.PHONETIC_NAME,
+                                PhoneLookup.PHONETIC_NAME_STYLE,
+                                PhoneLookup.SORT_KEY_PRIMARY,
+                                PhoneLookup.SORT_KEY_ALTERNATIVE,
+                                PhoneLookup.LAST_TIME_CONTACTED,
+                                PhoneLookup.TIMES_CONTACTED,
+                                PhoneLookup.STARRED,
+                                PhoneLookup.IN_DEFAULT_DIRECTORY,
+                                PhoneLookup.IN_VISIBLE_GROUP,
+                                PhoneLookup.PHOTO_FILE_ID,
+                                PhoneLookup.PHOTO_ID,
+                                PhoneLookup.PHOTO_URI,
+                                PhoneLookup.PHOTO_THUMBNAIL_URI,
+                                PhoneLookup.CUSTOM_RINGTONE,
+                                PhoneLookup.HAS_PHONE_NUMBER,
+                                PhoneLookup.SEND_TO_VOICEMAIL,
+                                PhoneLookup.NUMBER,
+                                PhoneLookup.TYPE,
+                                PhoneLookup.LABEL,
+                                PhoneLookup.NORMALIZED_NUMBER,
+                                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
+                                Data.PREFERRED_PHONE_ACCOUNT_ID));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(PhoneLookup.COLOR);
+        }
+        assertProjection(
+                PhoneLookup.CONTENT_FILTER_URI.buildUpon().appendPath("123").build(),
+                projection.toArray(new String[0]));
     }
 
     @Test
     public void testPhoneLookupEnterpriseProjection() {
-        assertProjection(PhoneLookup.ENTERPRISE_CONTENT_FILTER_URI
-                        .buildUpon().appendPath("123").build(),
-                new String[]{
-                        PhoneLookup._ID,
-                        PhoneLookup.CONTACT_ID,
-                        PhoneLookup.DATA_ID,
-                        PhoneLookup.LOOKUP_KEY,
-                        PhoneLookup.DISPLAY_NAME_SOURCE,
-                        PhoneLookup.DISPLAY_NAME,
-                        PhoneLookup.DISPLAY_NAME_ALTERNATIVE,
-                        PhoneLookup.PHONETIC_NAME,
-                        PhoneLookup.PHONETIC_NAME_STYLE,
-                        PhoneLookup.SORT_KEY_PRIMARY,
-                        PhoneLookup.SORT_KEY_ALTERNATIVE,
-                        PhoneLookup.LAST_TIME_CONTACTED,
-                        PhoneLookup.TIMES_CONTACTED,
-                        PhoneLookup.STARRED,
-                        PhoneLookup.IN_DEFAULT_DIRECTORY,
-                        PhoneLookup.IN_VISIBLE_GROUP,
-                        PhoneLookup.PHOTO_FILE_ID,
-                        PhoneLookup.PHOTO_ID,
-                        PhoneLookup.PHOTO_URI,
-                        PhoneLookup.PHOTO_THUMBNAIL_URI,
-                        PhoneLookup.CUSTOM_RINGTONE,
-                        PhoneLookup.HAS_PHONE_NUMBER,
-                        PhoneLookup.SEND_TO_VOICEMAIL,
-                        PhoneLookup.NUMBER,
-                        PhoneLookup.TYPE,
-                        PhoneLookup.LABEL,
-                        PhoneLookup.NORMALIZED_NUMBER,
-                        Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
-                        Data.PREFERRED_PHONE_ACCOUNT_ID,
-                });
+        List<String> projection =
+                new ArrayList<>(
+                        Arrays.asList(
+                                PhoneLookup._ID,
+                                PhoneLookup.CONTACT_ID,
+                                PhoneLookup.DATA_ID,
+                                PhoneLookup.LOOKUP_KEY,
+                                PhoneLookup.DISPLAY_NAME_SOURCE,
+                                PhoneLookup.DISPLAY_NAME,
+                                PhoneLookup.DISPLAY_NAME_ALTERNATIVE,
+                                PhoneLookup.PHONETIC_NAME,
+                                PhoneLookup.PHONETIC_NAME_STYLE,
+                                PhoneLookup.SORT_KEY_PRIMARY,
+                                PhoneLookup.SORT_KEY_ALTERNATIVE,
+                                PhoneLookup.LAST_TIME_CONTACTED,
+                                PhoneLookup.TIMES_CONTACTED,
+                                PhoneLookup.STARRED,
+                                PhoneLookup.IN_DEFAULT_DIRECTORY,
+                                PhoneLookup.IN_VISIBLE_GROUP,
+                                PhoneLookup.PHOTO_FILE_ID,
+                                PhoneLookup.PHOTO_ID,
+                                PhoneLookup.PHOTO_URI,
+                                PhoneLookup.PHOTO_THUMBNAIL_URI,
+                                PhoneLookup.CUSTOM_RINGTONE,
+                                PhoneLookup.HAS_PHONE_NUMBER,
+                                PhoneLookup.SEND_TO_VOICEMAIL,
+                                PhoneLookup.NUMBER,
+                                PhoneLookup.TYPE,
+                                PhoneLookup.LABEL,
+                                PhoneLookup.NORMALIZED_NUMBER,
+                                Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
+                                Data.PREFERRED_PHONE_ACCOUNT_ID));
+        if (android.app.Flags.enableIncomingCallLightColors()) {
+            projection.add(PhoneLookup.COLOR);
+        }
+        assertProjection(
+                PhoneLookup.ENTERPRISE_CONTENT_FILTER_URI.buildUpon().appendPath("123").build(),
+                projection.toArray(new String[0]));
     }
 
     @Test
@@ -1483,6 +1697,60 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
         Uri contactDataUri = Uri.withAppendedPath(contactUri, Contacts.Data.CONTENT_DIRECTORY);
         assertSelection(contactDataUri, values, Data._ID, dataId);
         assertNetworkNotified(true);
+    }
+
+    @Test
+    public void testUpdateFailsWithOnlyCaseMismatchedColumn() {
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+        Uri nameUri = DataUtil.insertStructuredName(mResolver, rawContactId, "Jane", "Smith");
+
+        ContentValues values = new ContentValues();
+        values.put("daTa1", "New Display Name"); // "data1" is the correct case but we used "daTa1"
+        int updateCount = mResolver.update(nameUri, values, null, null);
+
+        // Verify the update was rejected.
+        assertEquals(0, updateCount);
+        assertStoredValue(nameUri, Data.DATA1, "Jane Smith");
+    }
+
+    @Test
+    public void testUpdateSucceedsWithAtLeastOneCaseSensitiveColumn() {
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+        Uri nameUri = DataUtil.insertStructuredName(mResolver, rawContactId, "Jane", "Smith");
+
+        ContentValues values = new ContentValues();
+        values.put("daTa1", "New Display Name"); // Mismatched case
+        values.put("data14", "Some Data");      // Exact case match
+        int updateCount = mResolver.update(nameUri, values, null, null);
+
+        assertEquals(1, updateCount);
+        // Verify both values were updated, including the one with the case-mismatched key.
+        assertStoredValue(nameUri, Data.DATA1, "New Display Name");
+        assertStoredValue(nameUri, Data.DATA14, "Some Data");
+    }
+
+
+    @Test
+    public void testCaseMismatchingFieldUpdatesAreTruncatedToMaxSize() {
+        int maxSize = ContactsDatabaseHelper.getSimpleFieldMaxSize();
+        String tooLong = "D".repeat(maxSize + 100);
+        String expectedTruncated = tooLong.substring(0, maxSize);
+
+        String[] columnVariants = new String[] { "data1", "daTa1", "DATA1", "Data1" };
+
+        for (String column : columnVariants) {
+            long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+            Uri nameUri = DataUtil.insertStructuredName(mResolver, rawContactId, "Jane", "Smith");
+
+            ContentValues values = new ContentValues();
+            values.put(column, tooLong);
+            // At least one case sensitive column match is required for successful update
+            values.put("data14", "Sample Data");
+            mResolver.update(nameUri, values, null, null);
+
+            // Verify data1 was updated and truncated to maxSize
+            assertStoredValue(nameUri, Data.DATA1, expectedTruncated);
+        }
     }
 
     @Test
@@ -3357,7 +3625,8 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 "Tamago");
         insertEmail(rawContactId2, "eggs@farmers.org");
 
-        final long rawContactId3 = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+        final long rawContactId3 =
+                RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
         insertPhoneNumber(rawContactId3, "518-354-1111");
         insertEmail(rawContactId3, "doeadeer@afemaledeer.com");
 
@@ -6893,7 +7162,8 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     public void testAccountsUpdated() {
         // This is to ensure we do not delete contacts with null, null (account name, type)
         // accidentally.
-        long rawContactId3 = RawContactUtil.createRawContactWithName(mResolver, "James", "Sullivan");
+        long rawContactId3 =
+                RawContactUtil.createRawContactWithName(mResolver, "James", "Sullivan");
         insertPhoneNumber(rawContactId3, "5234567890");
         Uri rawContact3 = ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId3);
         assertEquals(1, getCount(RawContacts.CONTENT_URI, null, null));
@@ -9874,11 +10144,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 () -> queryAccountAttributes(mAccount.name, mAccount.type, null));
 
         Assert.assertThrows(UnsupportedOperationException.class,
-                () -> updateAccountAttributes(mAccount.name, mAccount.type, null,
-                        AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD, 0L));
+                () -> updateAccountAttributes(mAccount.name, mAccount.type, null, 0L));
         Assert.assertThrows(UnsupportedOperationException.class,
                 () -> updateAccountAttributes(mAccount.name, mAccount.type, null,
-                        AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD,
                         AccountAttributes.ATTRIBUTE_DATA_ORIGIN_LOCAL));
     }
 
@@ -9889,20 +10157,17 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
 
         // Unknown package is the authenticator of mAccount.type.
         mActor.setAuthenticators(new AuthenticatorDescription[]{
-                new AuthenticatorDescription(mAccount.type,
-                        "unknown.package",
-                        0, 0, 0, 0)});
+                new AuthenticatorDescription(mAccount.type, "unknown.package", 0, 0, 0, 0)});
 
         // Query is OKay.
         queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null,
                 AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD);
 
         // Setting account attributes should fail with SecurityException.
-        Assert.assertThrows(
-                SecurityException.class, () ->
-                        updateAccountAttributes(mAccount.name, mAccount.type, null,
-                                0L, AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD
-                                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC));
+        Assert.assertThrows(SecurityException.class,
+                () -> updateAccountAttributes(mAccount.name, mAccount.type, null,
+                        AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD
+                                | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC));
 
         // Account attributes is unchanged
         queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null,
@@ -9916,11 +10181,10 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD);
 
         // Setting account attributes should fail with SecurityException.
-        Assert.assertThrows(
-                SecurityException.class, () ->
-                        updateAccountAttributes(mAccount.name, mAccount.type, null,
-                                0L, AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD
-                                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC));
+        Assert.assertThrows(SecurityException.class,
+                () -> updateAccountAttributes(mAccount.name, mAccount.type, null,
+                        AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD
+                                | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC));
     }
 
     @Test
@@ -9928,49 +10192,31 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     public void testAccountAttributesSetAndQuery() {
         mActor.setAccounts(new Account[]{mAccount});
         mActor.setAuthenticators(new AuthenticatorDescription[]{
-                new AuthenticatorDescription(mAccount.type,
-                        mContext.getPackageName(),
-                        0, 0, 0, 0)});
+                new AuthenticatorDescription(mAccount.type, mContext.getPackageName(), 0, 0, 0,
+                        0)});
 
+        // Test initial query returns default.
         queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null,
                 AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD);
 
+        // Set new attributes and verify.
         updateAccountAttributes(mAccount.name, mAccount.type, null,
-                0L, AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC);
+                AccountAttributes.ATTRIBUTE_DATA_ORIGIN_LOCAL
+                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_UP_SYNC);
         queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null,
-                AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC);
+                AccountAttributes.ATTRIBUTE_DATA_ORIGIN_LOCAL
+                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_UP_SYNC);
 
-        // Update to CAPABILITY_DATA_TYPE_CUSTOM_DECLARED and CAPABILITY_SYNC_MODE_DOWNLOAD_ONLY
-        updateAccountAttributes(mAccount.name, mAccount.type, null,
-                AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD,
-                AccountAttributes.ATTRIBUTE_DATA_TYPE_CUSTOM_DECLARED
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC);
+        // Reset the attributes.
+        resetAccountAttributes(mAccount.name, mAccount.type, null);
+
+        // Verify attributes have reverted to the default.
         queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null,
-                AccountAttributes.ATTRIBUTE_DATA_TYPE_CUSTOM_DECLARED
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC);
-
-        // Update attributes to the same value as before
-        updateAccountAttributes(mAccount.name, mAccount.type, null,
-                AccountAttributes.ATTRIBUTE_DATA_TYPE_CUSTOM_DECLARED
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC,
-                AccountAttributes.ATTRIBUTE_DATA_TYPE_CUSTOM_DECLARED
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC);
-        queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null,
-                AccountAttributes.ATTRIBUTE_DATA_TYPE_CUSTOM_DECLARED
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC);
-
-        // Clear all attributes.
-        updateAccountAttributes(mAccount.name, mAccount.type, null,
-                AccountAttributes.ATTRIBUTE_DATA_TYPE_CUSTOM_DECLARED
-                        | AccountAttributes.ATTRIBUTE_SYNC_MODE_DOWN_SYNC,
-                0L);
-        queryAndAssertAccountAttributes(mAccount.name, mAccount.type, null, 0L);
+                AccountAttributes.ATTRIBUTE_DATA_ORIGIN_CLOUD);
     }
 
     private void updateAccountAttributes(String accountName, String accountType, String dataSet,
-            long expectedPreviousCapabilities, long newCapabilities) {
+            long newCapabilities) {
         Bundle setBundle = new Bundle();
         setBundle.putString(Settings.ACCOUNT_NAME, accountName);
         setBundle.putString(Settings.ACCOUNT_TYPE, accountType);
@@ -9981,6 +10227,18 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
         mResolver.call(ContactsContract.AUTHORITY_URI,
                 Settings.SET_ACCOUNT_ATTRIBUTES_METHOD,
                 null, setBundle);
+    }
+
+    private void resetAccountAttributes(String accountName, String accountType, String dataSet) {
+        Bundle resetBundle = new Bundle();
+        resetBundle.putString(Settings.ACCOUNT_NAME, accountName);
+        resetBundle.putString(Settings.ACCOUNT_TYPE, accountType);
+        if (dataSet != null) {
+            resetBundle.putString(Settings.DATA_SET, dataSet);
+        }
+        mResolver.call(ContactsContract.AUTHORITY_URI,
+                Settings.RESET_ACCOUNT_ATTRIBUTES_METHOD,
+                null, resetBundle);
     }
 
     private void queryAndAssertAccountAttributes(String accountName, String accountType,
@@ -10251,6 +10509,288 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
         testAuthorization_invalidAuthorization();
     }
 
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_SingleMimetype_OR() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        long contactId1 = createContactWithData("Mime TestA",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE});
+        long contactId2 = createContactWithData("Mime TestB",
+                new String[]{Email.CONTENT_ITEM_TYPE});
+
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes")
+                .appendQueryParameter("requested_mimetypes", Phone.CONTENT_ITEM_TYPE)
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+        assertEquals(1, cursor.getCount());
+        cursor.moveToFirst();
+        assertEquals(contactId1, cursor.getLong(0));
+        assertNotSame(contactId2, cursor.getLong(0));
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_MultiMimetype_OR() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        long contactId1 = createContactWithData("Mime OR1", new String[]{Phone.CONTENT_ITEM_TYPE});
+        long contactId2 = createContactWithData("Mime OR2", new String[]{Email.CONTENT_ITEM_TYPE});
+        long contactId3 = createContactWithData("Mime OR3",
+                new String[]{StructuredPostal.CONTENT_ITEM_TYPE});
+        long contactId4 = createContactWithData("Mime OR4",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE});
+
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes")
+                .appendQueryParameter("requested_mimetypes",
+                        Phone.CONTENT_ITEM_TYPE + "," + Email.CONTENT_ITEM_TYPE)
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, Contacts._ID);
+        assertEquals(3, cursor.getCount());
+        Set<Long> ids = new HashSet<>();
+        while (cursor.moveToNext()) {
+            ids.add(cursor.getLong(0));
+        }
+        assertTrue(ids.contains(contactId1));
+        assertTrue(ids.contains(contactId2));
+        assertTrue(ids.contains(contactId4));
+        assertFalse(ids.contains(contactId3));
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_MultiMimetype_AND() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        long contactId1 = createContactWithData("Mime AND1",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE,
+                        StructuredPostal.CONTENT_ITEM_TYPE});
+        long contactId2 = createContactWithData("Mime AND2",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE});
+        long contactId3 = createContactWithData("Mime AND3", new String[]{Email.CONTENT_ITEM_TYPE});
+
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes")
+                .appendQueryParameter("requested_mimetypes",
+                        Phone.CONTENT_ITEM_TYPE + "," + Email.CONTENT_ITEM_TYPE)
+                .appendQueryParameter("match_all_mimetypes", "true")
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, Contacts._ID);
+        assertEquals(2, cursor.getCount());
+        Set<Long> ids = new HashSet<>();
+        while (cursor.moveToNext()) {
+            ids.add(cursor.getLong(0));
+        }
+        assertTrue(ids.contains(contactId1));
+        assertTrue(ids.contains(contactId2));
+        assertFalse(ids.contains(contactId3));
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_NoMatch_OR() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        createContactWithData("Mime NoMatchOR", new String[]{StructuredPostal.CONTENT_ITEM_TYPE});
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes")
+                .appendQueryParameter("requested_mimetypes",
+                        Phone.CONTENT_ITEM_TYPE + "," + Email.CONTENT_ITEM_TYPE)
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+        assertEquals(0, cursor.getCount());
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_NoMatch_AND() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        createContactWithData("Mime NoMatchAND", new String[]{Phone.CONTENT_ITEM_TYPE});
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes")
+                .appendQueryParameter("requested_mimetypes",
+                        Phone.CONTENT_ITEM_TYPE + "," + Email.CONTENT_ITEM_TYPE)
+                .appendQueryParameter("match_all_mimetypes", "true")
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+        assertEquals(0, cursor.getCount());
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataFilterUri_SingleMimetype_OR() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        long contactId1 = createContactWithData("Filter TestA",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE});
+        createContactWithData("Filter TestB", new String[]{Email.CONTENT_ITEM_TYPE});
+
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes").appendPath(
+                        "filter").appendPath("TestA")
+                .appendQueryParameter("requested_mimetypes", Phone.CONTENT_ITEM_TYPE)
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+        assertEquals(1, cursor.getCount());
+        cursor.moveToFirst();
+        assertEquals(contactId1, cursor.getLong(0));
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataFilterUri_MultiMimetype_AND() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+        long contactId1 = createContactWithData("Filter AND1",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE});
+        createContactWithData("Filter AND2", new String[]{Phone.CONTENT_ITEM_TYPE});
+        createContactWithData("Something Else",
+                new String[]{Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE});
+
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                        "mimes").appendPath(
+                        "filter").appendPath("Filter")
+                .appendQueryParameter("requested_mimetypes",
+                        Phone.CONTENT_ITEM_TYPE + "," + Email.CONTENT_ITEM_TYPE)
+                .appendQueryParameter("match_all_mimetypes", "true")
+                .build();
+        Cursor cursor = mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+        assertEquals(1, cursor.getCount());
+        cursor.moveToFirst();
+        assertEquals(contactId1, cursor.getLong(0));
+        cursor.close();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_noPermission_SecurityException() {
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                "mimes").build();
+        try {
+            mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+            fail("Expected SecurityException when querying without MANAGE_CONTACTS_PICKER_SESSION");
+        } catch (SecurityException e) {
+            // Expected behavior
+        }
+    }
+
+    @Test
+    @RequiresFlagsDisabled(android.content.flags.Flags.FLAG_ENABLE_SYSTEM_CONTACTS_PICKER)
+    public void testContactsWithDataUri_flagDisabled_UnsupportedOperationException() {
+        mActor.addPermissions("android.permission.MANAGE_CONTACTS_PICKER_SESSION");
+
+        Uri uri = ContactsContract.AUTHORITY_URI.buildUpon().appendPath("contacts").appendPath(
+                "mimes").build();
+        try {
+            mResolver.query(uri, new String[]{Contacts._ID}, null, null, null);
+            fail("Expected UnsupportedOperationException when flag is disabled");
+        } catch (UnsupportedOperationException e) {
+            // Expected behavior
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
+    public void testValidateDataWriteForPcc_noteMimeType_throwsSecurityException() {
+        String mimeType = Note.CONTENT_ITEM_TYPE;
+        Assert.assertThrows(
+                SecurityException.class,
+                () -> {
+                    PccUtils.validateDataWriteForPcc(mimeType);
+                });
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
+    public void testInsertData_pccUid_noteMimeType_throwsSecurityException() {
+        when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+
+        ContentValues noteValues = new ContentValues();
+        noteValues.put(Data.RAW_CONTACT_ID, rawContactId);
+        noteValues.put(Data.MIMETYPE, Note.CONTENT_ITEM_TYPE);
+        noteValues.put(Note.NOTE, "test note");
+
+        Assert.assertThrows(
+                SecurityException.class, () -> mResolver.insert(Data.CONTENT_URI, noteValues));
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
+    public void testInsertData_pccUid_allowlistedMimeType_succeeds() {
+        when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+
+        ContentValues emailValues = new ContentValues();
+        emailValues.put(Data.RAW_CONTACT_ID, rawContactId);
+        emailValues.put(Data.MIMETYPE, Email.CONTENT_ITEM_TYPE);
+        emailValues.put(Email.ADDRESS, "pcc@example.com");
+
+        Uri resultUri = mResolver.insert(Data.CONTENT_URI, emailValues);
+        Assert.assertNotNull(resultUri);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
+    public void testInsertData_pccUid_customMimeType_succeeds() {
+        when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+
+        String nonAllowlistedMimeType = "vnd.android.cursor.item/com.example.custom.data";
+        ContentValues customValues = new ContentValues();
+        customValues.put(Data.RAW_CONTACT_ID, rawContactId);
+        customValues.put(Data.MIMETYPE, nonAllowlistedMimeType);
+        customValues.put(Data.DATA1, "Custom PCC Data");
+
+        Uri resultUri = mResolver.insert(Data.CONTENT_URI, customValues);
+        Assert.assertNotNull(resultUri);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
+    public void testUpdateData_pccUid_noteMimeType_throwsSecurityException() {
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+
+        when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(false);
+        ContentValues noteValues = new ContentValues();
+        noteValues.put(Data.RAW_CONTACT_ID, rawContactId);
+        noteValues.put(Data.MIMETYPE, Note.CONTENT_ITEM_TYPE);
+        noteValues.put(Note.NOTE, "Initial note");
+        Uri insertedNoteUri = mResolver.insert(Data.CONTENT_URI, noteValues);
+        Assert.assertNotNull(insertedNoteUri);
+
+        // Simulate a PCC UID trying to update the Note
+        when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
+        ContentValues updateValues = new ContentValues();
+        updateValues.put(Note.NOTE, "Updated note by PCC");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () -> mResolver.update(insertedNoteUri, updateValues, null, null));
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
+    public void testUpdateData_pccUid_allowlistedMimeType_succeeds() {
+        when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+
+        ContentValues emailValues = new ContentValues();
+        emailValues.put(Data.RAW_CONTACT_ID, rawContactId);
+        emailValues.put(Data.MIMETYPE, Email.CONTENT_ITEM_TYPE);
+        emailValues.put(Email.ADDRESS, "pcc@example.com");
+        Uri insertedEmailUri = mResolver.insert(Data.CONTENT_URI, emailValues);
+        Assert.assertNotNull(insertedEmailUri);
+
+        // Update the Email
+        ContentValues updateValues = new ContentValues();
+        updateValues.put(Email.ADDRESS, "updated_pcc@example.com");
+        int count = mResolver.update(insertedEmailUri, updateValues, null, null);
+        Assert.assertEquals(1, count);
+    }
+
     private Uri getPreAuthorizedUri(Uri uri) {
         final Bundle uriBundle = new Bundle();
         uriBundle.putParcelable(ContactsContract.Authorization.KEY_URI_TO_AUTHORIZE, uri);
@@ -10474,5 +11014,90 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
             }
         }
         return false;
+
     }
+
+    private long createContactWithData(String displayName, String[] mimetypes) {
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, displayName, null);
+        for (String mimetype : mimetypes) {
+            ContentValues values = new ContentValues();
+            values.put(Data.RAW_CONTACT_ID, rawContactId);
+            values.put(Data.MIMETYPE, mimetype);
+            switch (mimetype) {
+                case Phone.CONTENT_ITEM_TYPE -> values.put(Phone.NUMBER, "1234567890");
+                case Email.CONTENT_ITEM_TYPE -> values.put(Email.ADDRESS, "test@example.com");
+                case StructuredPostal.CONTENT_ITEM_TYPE ->
+                        values.put(StructuredPostal.FORMATTED_ADDRESS, "123 Main St");
+                default -> { }
+            }
+            mResolver.insert(Data.CONTENT_URI, values);
+        }
+        return queryContactId(rawContactId);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.Flags.FLAG_ENABLE_INCOMING_CALL_LIGHT_COLORS)
+    public void testInsertColor_flagEnabled() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR, ContactsContract.COLOR_RED);
+        Uri rawContactUri = mResolver.insert(RawContacts.CONTENT_URI, values);
+        long rawContactId = ContentUris.parseId(rawContactUri);
+
+        Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                        new String[] {RawContacts.COLOR},
+                        null,
+                        null,
+                        null);
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals(ContactsContract.COLOR_RED, c.getString(0));
+        } finally {
+            c.close();
+        }
+    }
+
+    @Test
+    @RequiresFlagsDisabled(android.app.Flags.FLAG_ENABLE_INCOMING_CALL_LIGHT_COLORS)
+    public void testInsertColor_flagDisabled() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR, ContactsContract.COLOR_RED);
+        Uri rawContactUri = mResolver.insert(RawContacts.CONTENT_URI, values);
+        long rawContactId = ContentUris.parseId(rawContactUri);
+
+        Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                        null,
+                        null,
+                        null,
+                        null);
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals(-1, c.getColumnIndex(RawContacts.COLOR));
+        } finally {
+            c.close();
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.Flags.FLAG_ENABLE_INCOMING_CALL_LIGHT_COLORS)
+    public void testInsertColor_invalidColor() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR, "invalid_color"); // Invalid
+        try {
+            mResolver.insert(RawContacts.CONTENT_URI, values);
+            fail("Should throw IllegalArgumentException");
+        } catch (IllegalArgumentException e) {
+            // Expected
+        }
+    }
+
 }

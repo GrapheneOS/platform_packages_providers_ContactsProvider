@@ -44,15 +44,6 @@ flag {
     bug: "382359013"
 }
 flag {
-   name: "log_contact_save_invalid_account_error"
-   namespace: "contacts"
-   description: "Log the error of saving contacts to invalid account"
-   bug: "399412962"
-   metadata {
-       purpose: PURPOSE_BUGFIX
-   }
-}
-flag {
    name: "log_call_method"
    namespace: "contacts"
    description: "Log the call method"
@@ -62,16 +53,25 @@ flag {
    }
 }
 flag {
-   name: "insert_account_logging"
-   namespace: "contacts"
-   description: "Enables logging of account metadata for raw contact and group inserts"
-   bug: "427735757"
-}
-flag {
    name: "restrict_pii_data_uri_columns"
    namespace: "profile_experiences"
    description: "Restricts PII columns from data view of CP2"
    bug: "437318646"
+   metadata {
+       purpose: PURPOSE_BUGFIX
+   }
+}
+flag {
+   name: "enable_dynamic_eligible_default_account"
+   namespace: "contacts"
+   description: "Enables default account eligibility dynamically determined by account attributes"
+   bug: "438754194"
+}
+flag {
+   name: "directory_provider_query_permission_check"
+   namespace: "contacts"
+   description: "Enables READ_CALL_LOG and WRITE_CONTACTS permissions checks for directory provider queries."
+   bug: "157720069"
    metadata {
        purpose: PURPOSE_BUGFIX
    }
