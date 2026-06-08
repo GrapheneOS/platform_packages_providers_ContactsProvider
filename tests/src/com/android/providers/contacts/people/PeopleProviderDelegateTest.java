@@ -61,6 +61,7 @@ import android.test.mock.MockContentProvider;
 import androidx.test.InstrumentationRegistry;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
+import com.android.providers.contacts.util.ContactsPermissions;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -128,6 +129,7 @@ public class PeopleProviderDelegateTest {
     public void setUp() throws Exception {
         // TODO (b/461859503): create new PeopleCacheRepository instance for each test instead of
         // resetting the singleton.
+        ContactsPermissions.ALLOW_SELF_CALL = false;
         PeopleCacheRepository.resetInstance();
         MockitoAnnotations.openMocks(this);
         Context targetContext = InstrumentationRegistry.getTargetContext();
@@ -196,6 +198,7 @@ public class PeopleProviderDelegateTest {
 
     @After
     public void tearDown() throws Exception {
+        ContactsPermissions.ALLOW_SELF_CALL = true;
         if (mDelegate != null) {
             mDelegate.shutdown();
         }
@@ -698,6 +701,36 @@ public class PeopleProviderDelegateTest {
                     }
 
                     @Override
+                    public int checkCallingOrSelfPermission(String permission) {
+                        if (android.Manifest.permission.READ_CONTACTS.equals(permission)) {
+                            return mHasReadContactsPermission
+                                    ? PackageManager.PERMISSION_GRANTED
+                                    : PackageManager.PERMISSION_DENIED;
+                        }
+                        return PackageManager.PERMISSION_DENIED;
+                    }
+
+                    @Override
+                    public int checkPermission(String permission, int pid, int uid) {
+                        if (android.Manifest.permission.READ_CONTACTS.equals(permission)) {
+                            return mHasReadContactsPermission
+                                    ? PackageManager.PERMISSION_GRANTED
+                                    : PackageManager.PERMISSION_DENIED;
+                        }
+                        return PackageManager.PERMISSION_DENIED;
+                    }
+
+                    @Override
+                    public int checkCallingPermission(String permission) {
+                        if (android.Manifest.permission.READ_CONTACTS.equals(permission)) {
+                            return mHasReadContactsPermission
+                                    ? PackageManager.PERMISSION_GRANTED
+                                    : PackageManager.PERMISSION_DENIED;
+                        }
+                        return PackageManager.PERMISSION_DENIED;
+                    }
+
+                    @Override
                     public PackageManager getPackageManager() {
                         return mPackageManager;
                     }
@@ -714,20 +747,18 @@ public class PeopleProviderDelegateTest {
 
                     @Override
                     public Object getSystemService(String name) {
-                        if (Context.USER_SERVICE.equals(name)) {
-                            return targetContext.getSystemService(name);
-                        }
                         if (Context.ACTIVITY_SERVICE.equals(name)) {
                             return mMockActivityManager;
                         }
-                        return null;
+                        return targetContext.getSystemService(name);
                     }
 
                     @Override
                     public String getSystemServiceName(Class<?> serviceClass) {
-                        if (serviceClass == android.app.ActivityManager.class)
+                        if (serviceClass == android.app.ActivityManager.class) {
                             return Context.ACTIVITY_SERVICE;
-                        return super.getSystemServiceName(serviceClass);
+                        }
+                        return targetContext.getSystemServiceName(serviceClass);
                     }
 
                     @Override
@@ -748,7 +779,16 @@ public class PeopleProviderDelegateTest {
                         return this;
                     }
                 };
-        return new IsolatedContext(mResolver, renamingContext);
+        return new IsolatedContext(mResolver, renamingContext) {
+            @Override
+            public Object getSystemService(String name) {
+                Object service = super.getSystemService(name);
+                if (service != null) {
+                    return service;
+                }
+                return renamingContext.getSystemService(name);
+            }
+        };
     }
 
     private MatrixCursor createCursor(String[] projection, Object[]... rows) {
@@ -843,6 +883,11 @@ public class PeopleProviderDelegateTest {
                     .flatMap(pkg -> java.util.Arrays.stream(pkg.providers))
                     .filter(p -> processName == null || processName.equals(p.processName))
                     .collect(Collectors.toList());
+        }
+
+        @Override
+        public String[] getPackagesForUid(int uid) {
+            return null;
         }
     }
 

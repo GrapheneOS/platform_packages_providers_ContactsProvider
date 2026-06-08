@@ -2550,7 +2550,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
         // after clearing identity), we don't want to grant access to the raw error message
         // if it might contain sensitive info triggered by user-provided SQL.
         if (e instanceof SQLiteException
-                && getContext().checkCallingPermission(permission) != PERMISSION_GRANTED) {
+                && !ContactsPermissions.hasCallingPermission(getContext(), permission)) {
             final String message = e.getMessage();
             if (message != null && message.toLowerCase(Locale.ROOT).contains("json")) {
                 SQLiteException strippedEx = new SQLiteException("Stripped exception message");
@@ -11328,9 +11328,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         // 2. The caller is another app (not cp2) not holding READ_CONTACTS
         // + caller is compatible with the change.
         return ContactsPickerSessionProvider.sIsForwardedFromSessionsProvider.get()
-                || (getContext().checkCallingOrSelfPermission(READ_PERMISSION) != PERMISSION_GRANTED
-                && CompatChanges
-                .isChangeEnabled(ChangeIds.ENFORCE_STRICT_SQL_CHECKS, Binder.getCallingUid()));
+                || (!ContactsPermissions.hasCallerOrSelfPermission(getContext(), READ_PERMISSION)
+                        && CompatChanges.isChangeEnabled(
+                                ChangeIds.ENFORCE_STRICT_SQL_CHECKS, Binder.getCallingUid()));
     }
 
     /**

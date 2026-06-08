@@ -16,6 +16,7 @@
 
 package com.android.providers.contacts.people;
 
+import android.Manifest;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.app.PendingIntent;
@@ -32,6 +33,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Trace;
+import android.permission.flags.Flags;
 import android.provider.PeopleContract;
 import java.util.function.Supplier;
 import android.util.Log;
@@ -44,19 +46,13 @@ import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-import com.android.providers.contacts.people.prefetch.CallLogsReader;
-import com.android.providers.contacts.people.prefetch.ContactsReader;
 import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
 import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
+import com.android.providers.contacts.util.ContactsPermissions;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.LinkedBlockingQueue;
 
 /**
  * Delegate for {@link PeopleProvider} that handles the actual business logic. This separation
@@ -179,7 +175,7 @@ public class PeopleProviderDelegate {
             @Nullable CancellationSignal cancellationSignal) {
         Trace.beginSection("PeopleProviderDelegate.query");
         try {
-            enforceReadContactsPermission();
+            enforceManageContactsPermissions();
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(
                         TAG,
@@ -276,7 +272,7 @@ public class PeopleProviderDelegate {
         if (extras == null) {
             throw new IllegalArgumentException("Extras bundle cannot be null");
         }
-        enforceReadContactsPermission();
+        enforceManageContactsPermissions();
 
         // Parse query and interaction variables
         String interactionType =
@@ -352,12 +348,16 @@ public class PeopleProviderDelegate {
         }
     }
 
-    private void enforceReadContactsPermission() {
-        // TODO (b/461859503): exact permission rules are TBD. Maybe move permission enforcement to
-        // manifest.
-        mContext.enforceCallingOrSelfPermission(
-                android.Manifest.permission.READ_CONTACTS,
-                "READ_CONTACTS permission required to access People Provider");
+    private void enforceManageContactsPermissions() {
+        if (Flags.manageContactsPermissionEnabled()) {
+            ContactsPermissions.enforceCallingOrSelfPermission(mContext,
+                    Manifest.permission.MANAGE_CONTACTS);
+        }
+        else {
+            mContext.enforceCallingOrSelfPermission(
+                    Manifest.permission.READ_CONTACTS,
+                    "READ_CONTACTS permission required to access People Provider");
+        }
     }
 
     public String getType(Uri uri) {
