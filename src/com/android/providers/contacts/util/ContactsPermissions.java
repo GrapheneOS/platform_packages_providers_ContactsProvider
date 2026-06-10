@@ -17,11 +17,15 @@ package com.android.providers.contacts.util;
 
 import static android.Manifest.permission.MANAGE_CONTACTS_PICKER_SESSION;
 
+import android.Manifest;
+import android.app.AppOpsManager;
 import android.content.Context;
+import android.content.PermissionChecker;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Process;
+import android.permission.flags.Flags;
 import android.util.Log;
 
 public class ContactsPermissions {
@@ -36,8 +40,10 @@ public class ContactsPermissions {
     private ContactsPermissions() {
     }
 
+    @SuppressWarnings("AndroidFrameworkRequiresPermission")
     public static boolean hasCallerOrSelfPermission(Context context, String permission) {
         boolean ok = false;
+        String fallbackMsg = "";
 
         if (ALLOW_SELF_CALL && Binder.getCallingPid() == Process.myPid()) {
             ok = true; // Called by self; always allow.
@@ -45,12 +51,65 @@ public class ContactsPermissions {
             ok = context.checkCallingOrSelfPermission(permission)
                     == PackageManager.PERMISSION_GRANTED;
         }
+        if (!ok && (Manifest.permission.MANAGE_CONTACTS.equals(permission)
+                || canFallbackToManageContacts(permission))) {
+            ok = hasPermissionOrAppOp(context, Manifest.permission.MANAGE_CONTACTS,
+                    Binder.getCallingPid(), Binder.getCallingUid());
+            if (ok && !Manifest.permission.MANAGE_CONTACTS.equals(permission)) {
+                fallbackMsg = " (via MANAGE_CONTACTS fallback)";
+            }
+        }
         if (DEBUG) {
-            Log.d(TAG, "hasCallerOrSelfPermission: "
-                    + " perm=" + permission
-                    + " caller=" + Binder.getCallingPid()
-                    + " self=" + Process.myPid()
-                    + " ok=" + ok);
+            Log.d(
+                    TAG,
+                    "hasCallerOrSelfPermission: "
+                            + " perm="
+                            + permission
+                            + fallbackMsg
+                            + " caller="
+                            + Binder.getCallingPid()
+                            + " self="
+                            + Process.myPid()
+                            + " ok="
+                            + ok);
+        }
+        return ok;
+    }
+
+    /**
+     * Checks if the caller has the specified permission, falling back to MANAGE_CONTACTS if the
+     * flag is enabled and the checked permission is READ_CONTACTS or WRITE_CONTACTS.
+     *
+     * @param context The context to use for the check.
+     * @param permission The permission to check.
+     * @return true if the caller has the permission (or fallback), false otherwise.
+     */
+    @SuppressWarnings("AndroidFrameworkRequiresPermission")
+    public static boolean hasCallingPermission(Context context, String permission) {
+        boolean ok =
+                context.checkCallingPermission(permission) == PackageManager.PERMISSION_GRANTED;
+        String fallbackMsg = "";
+
+        if (!ok && (Manifest.permission.MANAGE_CONTACTS.equals(permission)
+                || canFallbackToManageContacts(permission))) {
+            ok = hasPermissionOrAppOp(context, Manifest.permission.MANAGE_CONTACTS,
+                    Binder.getCallingPid(), Binder.getCallingUid());
+            if (ok && !Manifest.permission.MANAGE_CONTACTS.equals(permission)) {
+                fallbackMsg = " (via MANAGE_CONTACTS fallback)";
+            }
+        }
+
+        if (DEBUG) {
+            Log.d(
+                    TAG,
+                    "hasCallingPermission: "
+                            + " perm="
+                            + permission
+                            + fallbackMsg
+                            + " caller="
+                            + Binder.getCallingUid()
+                            + " => "
+                            + ok);
         }
         return ok;
     }
@@ -105,5 +164,30 @@ public class ContactsPermissions {
             throw new UnsupportedOperationException("Uri not supported");
         }
         enforceCallingOrSelfPermission(context, MANAGE_CONTACTS_PICKER_SESSION);
+    }
+
+    @SuppressWarnings("AndroidFrameworkRequiresPermission")
+    private static boolean hasPermissionOrAppOp(Context context, String permission, int pid,
+            int uid) {
+        String[] packages = context.getPackageManager().getPackagesForUid(uid);
+        if (packages == null || packages.length == 0) {
+            return PermissionChecker.checkPermissionForPreflight(context, permission, pid, uid,
+                    null)
+                    == PermissionChecker.PERMISSION_GRANTED;
+        }
+
+        for (String pkg : packages) {
+            if (PermissionChecker.checkPermissionForPreflight(context, permission, pid, uid, pkg)
+                    == PermissionChecker.PERMISSION_GRANTED) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canFallbackToManageContacts(String permission) {
+        return Flags.manageContactsPermissionEnabled()
+                && (Manifest.permission.READ_CONTACTS.equals(permission)
+                || Manifest.permission.WRITE_CONTACTS.equals(permission));
     }
 }
