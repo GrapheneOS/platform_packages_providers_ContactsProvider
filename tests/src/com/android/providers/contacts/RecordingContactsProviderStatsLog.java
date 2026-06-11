@@ -42,26 +42,44 @@ public class RecordingContactsProviderStatsLog extends ContactsProviderStatsLog 
     private final ExtensionRegistryLite mExtensionRegistry = ExtensionRegistryLite.newInstance();
 
     @Override
-    public void write(int code, int arg1, int arg2, int arg3, int arg4, int arg5, long arg6,
-            int arg7, int arg8, int arg9, String arg10, int arg11, int arg12, int arg13,
-            int arg14) {
-        StatsEvent event = StatsEvent.newBuilder()
-                .setAtomId(code)
-                .writeInt(arg1)
-                .writeInt(arg2)
-                .writeInt(arg3)
-                .writeInt(arg4)
-                .writeInt(arg5)
-                .writeLong(arg6)
-                .writeInt(arg7)
-                .writeInt(arg8)
-                .writeInt(arg9)
-                .writeString(arg10)
-                .writeInt(arg11)
-                .writeInt(arg12)
-                .writeInt(arg13)
-                .writeInt(arg14)
-                .build();
+    public void write(
+            int code,
+            int arg1,
+            int arg2,
+            int arg3,
+            int arg4,
+            int arg5,
+            long arg6,
+            int arg7,
+            int arg8,
+            int arg9,
+            String arg10,
+            int arg11,
+            int arg12,
+            int arg13,
+            int arg14,
+            int arg15,
+            int[] arg16) {
+        StatsEvent event =
+                StatsEvent.newBuilder()
+                        .setAtomId(code)
+                        .writeInt(arg1)
+                        .writeInt(arg2)
+                        .writeInt(arg3)
+                        .writeInt(arg4)
+                        .writeInt(arg5)
+                        .writeLong(arg6)
+                        .writeInt(arg7)
+                        .writeInt(arg8)
+                        .writeInt(arg9)
+                        .writeString(arg10)
+                        .writeInt(arg11)
+                        .writeInt(arg12)
+                        .writeInt(arg13)
+                        .writeInt(arg14)
+                        .writeInt(arg15)
+                        .writeIntArray(arg16)
+                        .build();
         try {
             mLoggedAtoms.add(StatsEventTestUtils.convertToAtom(event, mExtensionRegistry));
         } catch (InvalidProtocolBufferException e) {

@@ -64,11 +64,25 @@ public final class LogFields {
 
     private final int mAccountSyncMode;
 
+    private final int mOperationContext;
 
-    public LogFields(int apiType, int uriType, int taskType, int callerType, long startNanos,
-            int resultType, Uri resultUri, int resultCount, int methodCalled, int uid,
-            String accountType, int accountDataOrigin, int defaultAccountState,
-            int callerAccountTypeOwnership, int accountSyncMode) {
+    public LogFields(
+            int apiType,
+            int uriType,
+            int taskType,
+            int callerType,
+            long startNanos,
+            int resultType,
+            Uri resultUri,
+            int resultCount,
+            int methodCalled,
+            int uid,
+            String accountType,
+            int accountDataOrigin,
+            int defaultAccountState,
+            int callerAccountTypeOwnership,
+            int accountSyncMode,
+            int operationContext) {
         mApiType = apiType;
         mUriType = uriType;
         mTaskType = taskType;
@@ -84,6 +98,7 @@ public final class LogFields {
         mDefaultAccountState = defaultAccountState;
         mCallerAccountTypeOwnership = callerAccountTypeOwnership;
         mAccountSyncMode = accountSyncMode;
+        mOperationContext = operationContext;
     }
 
     public int getApiType() {
@@ -146,6 +161,9 @@ public final class LogFields {
         return mAccountSyncMode;
     }
 
+    public int getOperationContext() {
+        return mOperationContext;
+    }
 
     public static final class Builder {
 
@@ -173,6 +191,7 @@ public final class LogFields {
         private int mDefaultAccountState;
         private int mCallerAccountTypeOwnership;
         private int mAccountSyncMode;
+        private int mOperationContext = LogUtils.getOperationContext();
 
         private Builder() {
         }
@@ -262,6 +281,11 @@ public final class LogFields {
             return this;
         }
 
+        public Builder setOperationContext(int operationContext) {
+            mOperationContext = operationContext;
+            return this;
+        }
+
         /**
          * Detects and sets whether the current UID owns the current account type.
          *
@@ -313,10 +337,23 @@ public final class LogFields {
         }
 
         public LogFields build() {
-            return new LogFields(mApiType, mUriType, mTaskType, getCallerType(), mStartNanos,
-                    getResultType(), mResultUri, mResultCount, mMethodCalled, mUid,
-                    getAccountType(), getAccountDataOrigin(), mDefaultAccountState,
-                    mCallerAccountTypeOwnership, mAccountSyncMode);
+            return new LogFields(
+                    mApiType,
+                    mUriType,
+                    mTaskType,
+                    getCallerType(),
+                    mStartNanos,
+                    getResultType(),
+                    mResultUri,
+                    mResultCount,
+                    mMethodCalled,
+                    mUid,
+                    getAccountType(),
+                    getAccountDataOrigin(),
+                    mDefaultAccountState,
+                    mCallerAccountTypeOwnership,
+                    mAccountSyncMode,
+                    mOperationContext);
         }
 
         private String getAccountType() {

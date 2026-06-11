@@ -19,6 +19,7 @@ package com.android.providers.contacts;
 import android.Manifest;
 import android.accounts.Account;
 import android.accounts.AuthenticatorDescription;
+import android.content.ContentProviderOperation;
 import android.content.ContentValues;
 import android.content.SyncAdapterType;
 import android.net.Uri;
@@ -26,6 +27,7 @@ import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.RawContacts.DefaultAccount.DefaultAccountAndState;
+import android.stats.contactsprovider.OperationContext;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
@@ -41,6 +43,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /** Tests of the StatsLog logging performed in {@link ContactsProvider2}. */
@@ -141,4 +144,57 @@ public class ContactsProvider2LoggingTest extends BaseContactsProvider2Test {
                 event.getAccountSyncMode());
     }
 
+    @Test
+    public void testInsertRawContact_individual_logsIndividualContext() {
+        ContentValues values = new ContentValues();
+        values.putNull(ContactsContract.RawContacts.ACCOUNT_NAME);
+        values.putNull(ContactsContract.RawContacts.ACCOUNT_TYPE);
+        Uri unused = mResolver.insert(ContactsContract.RawContacts.CONTENT_URI, values);
+
+        List<AtomsProto.ContactsProviderStatusReported> loggedRawContactInsertEvents =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        RecordingContactsProviderStatsLog::isRawContactInsertEvent);
+        assertEquals(1, loggedRawContactInsertEvents.size());
+        AtomsProto.ContactsProviderStatusReported event = loggedRawContactInsertEvents.getFirst();
+        assertEquals(OperationContext.OPERATION_CONTEXT_INDIVIDUAL, event.getOperationContext());
+    }
+
+    @Test
+    public void testInsertRawContact_batch_logsBatchContext() throws Exception {
+        ContentValues values = new ContentValues();
+        values.putNull(ContactsContract.RawContacts.ACCOUNT_NAME);
+        values.putNull(ContactsContract.RawContacts.ACCOUNT_TYPE);
+
+        ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+        ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                        .withValues(values)
+                        .build());
+
+        mResolver.applyBatch(ContactsContract.AUTHORITY, ops);
+
+        List<AtomsProto.ContactsProviderStatusReported> loggedRawContactInsertEvents =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        RecordingContactsProviderStatsLog::isRawContactInsertEvent);
+        assertEquals(1, loggedRawContactInsertEvents.size());
+        AtomsProto.ContactsProviderStatusReported event = loggedRawContactInsertEvents.getFirst();
+        assertEquals(OperationContext.OPERATION_CONTEXT_BATCH, event.getOperationContext());
+    }
+
+    @Test
+    public void testInsertRawContact_bulk_logsBulkContext() {
+        ContentValues values = new ContentValues();
+        values.putNull(ContactsContract.RawContacts.ACCOUNT_NAME);
+        values.putNull(ContactsContract.RawContacts.ACCOUNT_TYPE);
+
+        mResolver.bulkInsert(
+                ContactsContract.RawContacts.CONTENT_URI, new ContentValues[] {values});
+
+        List<AtomsProto.ContactsProviderStatusReported> loggedRawContactInsertEvents =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        RecordingContactsProviderStatsLog::isRawContactInsertEvent);
+        assertEquals(1, loggedRawContactInsertEvents.size());
+        AtomsProto.ContactsProviderStatusReported event = loggedRawContactInsertEvents.getFirst();
+        assertEquals(OperationContext.OPERATION_CONTEXT_BULK, event.getOperationContext());
+    }
 }

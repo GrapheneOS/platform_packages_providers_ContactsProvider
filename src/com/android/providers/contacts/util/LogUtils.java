@@ -112,6 +112,63 @@ public class LogUtils {
                 ContactsProviderStatsLog.CONTACTS_PROVIDER_STATUS_REPORTED__ACCOUNT_SYNC_MODE__ACCOUNT_SYNC_MODE_BIDIRECTIONAL;
     }
 
+    public interface OperationContext {
+        int UNSPECIFIED =
+                ContactsProviderStatsLog
+                        .CONTACTS_PROVIDER_STATUS_REPORTED__OPERATION_CONTEXT__OPERATION_CONTEXT_UNSPECIFIED;
+        int INDIVIDUAL =
+                ContactsProviderStatsLog
+                        .CONTACTS_PROVIDER_STATUS_REPORTED__OPERATION_CONTEXT__OPERATION_CONTEXT_INDIVIDUAL;
+        int BATCH =
+                ContactsProviderStatsLog
+                        .CONTACTS_PROVIDER_STATUS_REPORTED__OPERATION_CONTEXT__OPERATION_CONTEXT_BATCH;
+        int BULK =
+                ContactsProviderStatsLog
+                        .CONTACTS_PROVIDER_STATUS_REPORTED__OPERATION_CONTEXT__OPERATION_CONTEXT_BULK;
+    }
+
+    /**
+     * AutoCloseable scope that tracks the thread-local current operation's context (e.g.,
+     * individual, batch, or bulk) for logging. The framework delegates the batch and bulk operation
+     * calls to the standard insert/update/delete/call methods.
+     */
+    public static class OperationContextScope implements AutoCloseable {
+        private static final ThreadLocal<Integer> sOperationContextHolder =
+                ThreadLocal.withInitial(() -> OperationContext.INDIVIDUAL);
+
+        private final int mPrevContext;
+
+        private OperationContextScope(int newContext) {
+            mPrevContext = sOperationContextHolder.get();
+            sOperationContextHolder.set(newContext);
+        }
+
+        public static OperationContextScope set(int operationContext) {
+            return new OperationContextScope(operationContext);
+        }
+
+        public static int get() {
+            return sOperationContextHolder.get();
+        }
+
+        @Override
+        public void close() {
+            if (mPrevContext == OperationContext.INDIVIDUAL) {
+                sOperationContextHolder.remove();
+            } else {
+                sOperationContextHolder.set(mPrevContext);
+            }
+        }
+    }
+
+    public static OperationContextScope withOperationContext(int operationContext) {
+        return OperationContextScope.set(operationContext);
+    }
+
+    public static int getOperationContext() {
+        return OperationContextScope.get();
+    }
+
     private static ContactsProviderStatsLog sLogWriter = new ContactsProviderStatsLog();
 
     @VisibleForTesting
@@ -135,7 +192,9 @@ public class LogUtils {
                 logFields.getAccountDataOrigin(),
                 logFields.getDefaultAccountState(),
                 logFields.getCallerAccountTypeOwnership(),
-                logFields.getAccountSyncMode());
+                logFields.getAccountSyncMode(),
+                logFields.getOperationContext(),
+                new int[0]); // TODO(b/519524866) Log mime type.
     }
 
     private static long getLatencyMicros(long startNanos) {

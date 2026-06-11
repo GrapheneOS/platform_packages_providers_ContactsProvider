@@ -2702,13 +2702,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.INSERT)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.INSERT)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
         mLogFieldsBuilderHolder.set(logBuilder);
 
         Uri resultUri = null;
@@ -2750,13 +2752,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.UPDATE)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.UPDATE)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
         int updates = 0;
 
         try {
@@ -2790,13 +2794,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.DELETE)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.DELETE)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
         int deletes = 0;
 
         try {
@@ -3466,7 +3472,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
     public ContentProviderResult[] applyBatch(ArrayList<ContentProviderOperation> operations)
             throws OperationApplicationException {
         waitForAccess(mWriteAccessLatch);
-        return super.applyBatch(operations);
+        try (var unused = LogUtils.withOperationContext(LogUtils.OperationContext.BATCH)) {
+            return super.applyBatch(operations);
+        }
     }
 
     @Override
@@ -3478,7 +3486,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                     + "for the user");
             return 0;
         }
-        return super.bulkInsert(uri, values);
+        try (var unused = LogUtils.withOperationContext(LogUtils.OperationContext.BULK)) {
+            return super.bulkInsert(uri, values);
+        }
     }
 
     @Override
@@ -6505,13 +6515,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs,
             String sortOrder, CancellationSignal cancellationSignal) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.QUERY)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.QUERY)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
 
         Cursor cursor = null;
         try {
@@ -6849,10 +6861,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
             // Shouldn't happen, but just in case.
             Log.w(TAG, "getPackageUid() failed", e);
         }
-        final LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.GAL_CALL)
-                .setUriType(sUriMatcher.match(uri))
-                .setUid(galUid);
+        final LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.GAL_CALL)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setUid(galUid);
 
         Cursor cursor = null;
         try {
