@@ -10692,7 +10692,6 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
     public void testValidateDataWriteForPcc_noteMimeType_throwsSecurityException() {
         String mimeType = Note.CONTENT_ITEM_TYPE;
         Assert.assertThrows(
@@ -10703,7 +10702,6 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
     public void testInsertData_pccUid_noteMimeType_throwsSecurityException() {
         when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
         long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
@@ -10718,7 +10716,6 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
     public void testInsertData_pccUid_allowlistedMimeType_succeeds() {
         when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
         long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
@@ -10733,7 +10730,6 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
     public void testInsertData_pccUid_customMimeType_succeeds() {
         when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
         long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
@@ -10749,7 +10745,6 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
     public void testUpdateData_pccUid_noteMimeType_throwsSecurityException() {
         long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
 
@@ -10772,7 +10767,6 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
-    @RequiresFlagsEnabled(android.app.privatecompute.flags.Flags.FLAG_ENABLE_PCC_FRAMEWORK_SUPPORT)
     public void testUpdateData_pccUid_allowlistedMimeType_succeeds() {
         when(mMockPccUidChecker.isPrivateComputeCoreUid(anyInt())).thenReturn(true);
         long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");

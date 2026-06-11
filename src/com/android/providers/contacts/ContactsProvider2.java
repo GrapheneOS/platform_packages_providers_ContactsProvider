@@ -3790,8 +3790,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
             throw new IllegalArgumentException(Data.MIMETYPE + " is required");
         }
 
-        if (android.app.privatecompute.flags.Flags.enablePccFrameworkSupport()
-                && mPccUidChecker.isPrivateComputeCoreUid(Binder.getCallingUid())) {
+        if (mPccUidChecker.isPrivateComputeCoreUid(Binder.getCallingUid())) {
             PccUtils.validateDataWriteForPcc(mimeType);
         }
 
@@ -5633,8 +5632,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         final String mimeType = c.getString(DataRowHandler.DataUpdateQuery.MIMETYPE);
 
-        if (android.app.privatecompute.flags.Flags.enablePccFrameworkSupport()
-                && mPccUidChecker.isPrivateComputeCoreUid(Binder.getCallingUid())) {
+        if (mPccUidChecker.isPrivateComputeCoreUid(Binder.getCallingUid())) {
             PccUtils.validateDataWriteForPcc(mimeType);
         }
 
