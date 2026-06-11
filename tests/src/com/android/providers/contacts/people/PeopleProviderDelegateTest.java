@@ -62,6 +62,13 @@ import androidx.test.InstrumentationRegistry;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 import com.android.providers.contacts.util.ContactsPermissions;
+import android.permission.PermissionCheckerManager;
+import android.content.PermissionChecker;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -99,6 +106,7 @@ public class PeopleProviderDelegateTest {
     private SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private NotificationDependencyManager mNotificationDependencyManager;
     @Mock private ActivityManager mMockActivityManager;
+    @Mock private PermissionCheckerManager mMockPermissionCheckerManager;
     private PeopleDirectoryQueryDispatcher mQueryDispatcher;
     private PeopleDirectoryPrefetcher mPrefetcher;
     private PrefetchingQueue mPrefetchingQueue;
@@ -109,6 +117,7 @@ public class PeopleProviderDelegateTest {
     private List<String> mFakePhones = null;
     private List<String> mFakeEmails = null;
     private boolean mHasReadContactsPermission = true;
+    private boolean mHasManageContactsPermission = true;
 
     private static final String[] FULL_PROJECTION = {
         "lookup_key",
@@ -132,6 +141,7 @@ public class PeopleProviderDelegateTest {
         ContactsPermissions.ALLOW_SELF_CALL = false;
         PeopleCacheRepository.resetInstance();
         MockitoAnnotations.openMocks(this);
+        mockPermissionCheckerManager();
         Context targetContext = InstrumentationRegistry.getTargetContext();
         mResolver = new MockContentResolver();
         mPackageManager = new FakePackageManager();
@@ -155,6 +165,7 @@ public class PeopleProviderDelegateTest {
         mFakePhones = new ArrayList<>();
         mFakeEmails = new ArrayList<>();
         mHasReadContactsPermission = true;
+        mHasManageContactsPermission = true;
     }
 
     private void startDelegate() {
@@ -512,6 +523,7 @@ public class PeopleProviderDelegateTest {
     public void testCall_createInteractionIntent_noPermission_throwsSecurityException() {
         startDelegate();
         mHasReadContactsPermission = false;
+        mHasManageContactsPermission = false;
         setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
 
         Bundle queryArgs = new Bundle();
@@ -750,6 +762,9 @@ public class PeopleProviderDelegateTest {
                         if (Context.ACTIVITY_SERVICE.equals(name)) {
                             return mMockActivityManager;
                         }
+                        if (Context.PERMISSION_CHECKER_SERVICE.equals(name)) {
+                            return mMockPermissionCheckerManager;
+                        }
                         return targetContext.getSystemService(name);
                     }
 
@@ -925,5 +940,31 @@ public class PeopleProviderDelegateTest {
         public void readEmails(int chunkSize, Consumer<List<String>> chunkCallback) {
             if (mEmails != null && !mEmails.isEmpty()) chunkCallback.accept(mEmails);
         }
+    }
+
+    private void mockPermissionCheckerManager() {
+        when(mMockPermissionCheckerManager.checkPermission(
+                        anyString(),
+                        any(),
+                        any(),
+                        anyBoolean(),
+                        anyBoolean(),
+                        anyBoolean(),
+                        anyInt()))
+                .thenAnswer(
+                        invocation -> {
+                            String perm = invocation.getArgument(0);
+                            if (android.Manifest.permission.READ_CONTACTS.equals(perm)) {
+                                return mHasReadContactsPermission
+                                        ? PermissionChecker.PERMISSION_GRANTED
+                                        : PermissionChecker.PERMISSION_HARD_DENIED;
+                            }
+                            if (android.Manifest.permission.MANAGE_CONTACTS.equals(perm)) {
+                                return mHasManageContactsPermission
+                                        ? PermissionChecker.PERMISSION_GRANTED
+                                        : PermissionChecker.PERMISSION_HARD_DENIED;
+                            }
+                            return PermissionChecker.PERMISSION_HARD_DENIED;
+                        });
     }
 }
