@@ -75,16 +75,11 @@ java_aconfig_library {
     aconfig_declarations: "contactsprovider_flags",
 }
 
-java_library {
+java_stats_log_library {
     name: "contactsprovider_statslog_java_lib",
-    srcs: [":statslog-contactsprovider-java-gen"],
-}
-
-genrule {
-    name: "statslog-contactsprovider-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) --java $(out) --module contactsprovider " +
-        "--javaPackage com.android.providers.contacts.util --javaClass ContactsProviderStatsLog " +
-        "--nonStatic",
-    out: ["com/android/providers/contacts/util/ContactsProviderStatsLog.java"],
+    module_name: "contactsprovider",
+    package_name: "com.android.providers.contacts.util",
+    class_name: "ContactsProviderStatsLog",
+    non_static: true,
+    sdk_version: "system_current",
 }
