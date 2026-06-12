@@ -733,4 +733,61 @@ public class ContactsDatabaseHelperTest extends BaseContactsProvider2Test {
 
         assertEquals(0, count);
     }
+
+    private String repeat(String s, int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    public void testCleanSortKey_fastPath() {
+        // Verifies that null, empty, and short strings (<= 128 chars) are returned as-is.
+        assertNull(ContactsDatabaseHelper.cleanSortKey(null));
+        assertEquals("", ContactsDatabaseHelper.cleanSortKey(""));
+
+        // String with exactly 128 characters (fast path limit)
+        String s128 = repeat("a", 128);
+        assertEquals(s128, ContactsDatabaseHelper.cleanSortKey(s128));
+
+        // String with 128 characters including excessive combining marks
+        // (should not be cleaned due to fast path)
+        String s128Marks = "a" + repeat("\u0301", 10) + repeat("b", 117);
+        assertEquals(128, s128Marks.length());
+        assertEquals(s128Marks, ContactsDatabaseHelper.cleanSortKey(s128Marks));
+    }
+
+    public void testCleanSortKey_baseCharLimit() {
+        // Verifies that strings with more than 512 base characters are truncated.
+        String input = repeat("a", 600);
+        String cleaned = ContactsDatabaseHelper.cleanSortKey(input);
+
+        // Should be truncated to 512 characters
+        assertEquals(512, cleaned.length());
+
+        String expected = repeat("a", 512);
+        assertEquals(expected, cleaned);
+    }
+
+    public void testCleanSortKey_combiningMarkLimit() {
+        // Verifies that excessive consecutive combining marks (> 5) are stripped.
+        // String longer than 128 characters to bypass fast path
+        String input = "a" + repeat("\u0301", 10) + "b" + repeat("\u0302", 3) + repeat("c", 120);
+        String cleaned = ContactsDatabaseHelper.cleanSortKey(input);
+
+        String expected = "a" + repeat("\u0301", 5) + "b" + repeat("\u0302", 3) + repeat("c", 120);
+        assertEquals(expected, cleaned);
+    }
+
+    public void testCleanSortKey_surrogatePairs() {
+        // Verifies that surrogate pairs are correctly counted as single base characters.
+        String emoji = "\uD83D\uDE00"; // U+1F600 GRINNING FACE
+        String input = repeat(emoji, 600);
+        String cleaned = ContactsDatabaseHelper.cleanSortKey(input);
+
+        // Should be truncated to 512 emojis
+        String expected = repeat(emoji, 512);
+        assertEquals(expected, cleaned);
+    }
 }
