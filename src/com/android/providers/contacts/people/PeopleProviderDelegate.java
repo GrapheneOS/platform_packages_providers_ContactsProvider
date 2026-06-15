@@ -19,6 +19,7 @@ package com.android.providers.contacts.people;
 import android.Manifest;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -266,10 +267,11 @@ public class PeopleProviderDelegate {
             @Nullable Bundle extras) {
         if (method == null
                 || !PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT.equals(method)) {
-            Log.w(TAG, "Unsupported call method: " + method);
+            Log.w(TAG, "call() failed: Unsupported call method: " + method);
             return null;
         }
         if (extras == null) {
+            Log.w(TAG, "call() failed: extras bundle is null");
             throw new IllegalArgumentException("Extras bundle cannot be null");
         }
         enforceManageContactsPermissions();
@@ -278,21 +280,30 @@ public class PeopleProviderDelegate {
         String interactionType =
                 extras.getString(PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE);
         if (interactionType == null) {
+            Log.w(TAG, "call() failed: missing interaction type");
             throw new IllegalArgumentException("Missing interaction type");
         }
         Bundle queryArgs =
                 extras.getParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, Bundle.class);
         if (queryArgs == null) {
+            Log.w(TAG, "call() failed: query arguments bundle is null");
             throw new IllegalArgumentException("Query arguments bundle cannot be null");
         }
         // TODO (b/461859503): do more checks on query args: number of selection values, etc.
         // Some query arg utility functions should be moved to PeopleContract.
-        String targetPackage = QueryArgsUtil.extractSingleQueryTargetPackage(queryArgs);
+        String targetPackage;
+        try {
+            targetPackage = QueryArgsUtil.extractSingleQueryTargetPackage(queryArgs);
+        } catch (IllegalArgumentException e) {
+            Log.w(TAG, "call() failed: failed to extract target package from query args", e);
+            throw e;
+        }
 
         // Enforce that the target package is a registered People Directory
         List<PeopleDirectoryInfo> matchedDirs =
                 mDirectoryManager.getDirectoryInfosByPackageNames(List.of(targetPackage));
         if (matchedDirs == null || matchedDirs.isEmpty()) {
+            Log.w(TAG, "call() failed: target package '" + targetPackage + "' is not recognized");
             throw new IllegalArgumentException(
                     "Target package '"
                             + targetPackage
@@ -324,6 +335,12 @@ public class PeopleProviderDelegate {
                 mContext.getPackageManager()
                         .queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0));
         if (resolveInfos == null || resolveInfos.isEmpty()) {
+            Log.w(
+                    TAG,
+                    "createSecureInteractionIntent() failed: target package '"
+                            + targetPackage
+                            + "' does not expose any Activity to handle "
+                            + PeopleContract.Intents.ACTION_START_PEOPLE_INTERACTION);
             throw new IllegalArgumentException(
                     "Target package '"
                             + targetPackage
@@ -333,19 +350,20 @@ public class PeopleProviderDelegate {
 
         // TODO (b/40013994): make this ONE_SHOT maybe.
 
-        // Mint the sealed FLAG_IMMUTABLE PendingIntent under system permission identity.
+        // Mint the sealed FLAG_IMMUTABLE PendingIntent under the calling client's identity
+        // to associate the creator privileges with the client app.
         // According to PendingIntent documentation, FLAG_UPDATE_CURRENT is important to ensure
         // that the system does not reuse a past PendingIntent that only has different extras.
-        long identityToken = Binder.clearCallingIdentity();
-        try {
-            return PendingIntent.getActivity(
-                    mContext,
-                    0,
-                    intent,
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        } finally {
-            Binder.restoreCallingIdentity(identityToken);
-        }
+        ActivityOptions options =
+                ActivityOptions.makeBasic()
+                        .setPendingIntentCreatorBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+        return PendingIntent.getActivity(
+                mContext,
+                0,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
+                options.toBundle());
     }
 
     private void enforceManageContactsPermissions() {
