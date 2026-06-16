@@ -757,7 +757,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
             ContactsContract.COLOR_CYAN,
             ContactsContract.COLOR_PINK,
             ContactsContract.COLOR_PURPLE,
-            ContactsContract.COLOR_YELLOW
+            ContactsContract.COLOR_YELLOW,
+            ContactsContract.COLOR_TEAL
     );
 
     private static final ProjectionMap sRawContactColumnsRestricted = ProjectionMap.builder()
