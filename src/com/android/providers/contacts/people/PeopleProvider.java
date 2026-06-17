@@ -208,6 +208,7 @@ public class PeopleProvider extends ContentProvider {
     public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
         String callingPackage = getCallingPackage();
         if (callingPackage == null) {
+            Log.e(TAG, "call() failed: cannot resolve calling package name");
             throw new SecurityException("Cannot resolve calling package name.");
         }
 
