@@ -30,6 +30,11 @@ import com.android.providers.contacts.people.prefetch.CallLogsReader;
 import com.android.providers.contacts.people.prefetch.ContactsReader;
 import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
 import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.Collections;
+import java.util.UUID;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
@@ -47,6 +52,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -69,6 +75,9 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -81,6 +90,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -107,11 +117,13 @@ public class PeopleProviderDelegateTest {
     private NotificationDependencyManager mNotificationDependencyManager;
     @Mock private ActivityManager mMockActivityManager;
     @Mock private PermissionCheckerManager mMockPermissionCheckerManager;
+    @Mock private NotificationDependencyManager mMockNotificationDependencyManager;
     private PeopleDirectoryQueryDispatcher mQueryDispatcher;
     private PeopleDirectoryPrefetcher mPrefetcher;
     private PrefetchingQueue mPrefetchingQueue;
     private ThreadPoolExecutor mQueryExecutor;
     private ExecutorService mDirectoryExecutor;
+    private ScheduledExecutorService mTimeoutExecutor;
 
     private List<CallLogsReader.LookupItem> mFakeCallLogItems = null;
     private List<String> mFakePhones = null;
@@ -154,12 +166,19 @@ public class PeopleProviderDelegateTest {
         mDirectoryManager = new PeopleDirectoryManager(mContext);
         mPrefetchDb = PeopleCacheRepository.getInstance(mContext);
         mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mPrefetchDb);
-        mNotificationDependencyManager = new NotificationDependencyManager(mResolver);
+        when(mMockNotificationDependencyManager.generateNotificationUri())
+                .thenAnswer(
+                        invocation ->
+                                Uri.parse(
+                                        "content://com.android.people/notification/"
+                                                + UUID.randomUUID().toString()));
+        mNotificationDependencyManager = mMockNotificationDependencyManager;
 
         mQueryExecutor =
                 new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         mQueryExecutor.allowCoreThreadTimeOut(true);
         mDirectoryExecutor = Executors.newSingleThreadExecutor();
+        mTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
 
         mFakeCallLogItems = new ArrayList<>();
         mFakePhones = new ArrayList<>();
@@ -177,7 +196,10 @@ public class PeopleProviderDelegateTest {
                         mContext, mSingleDirectoryQuerier, callLogsReader, contactsReader);
         mQueryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mQueryExecutor, mSingleDirectoryQuerier, mNotificationDependencyManager);
+                        mQueryExecutor,
+                        mTimeoutExecutor,
+                        mSingleDirectoryQuerier,
+                        mNotificationDependencyManager);
 
         mPrefetchingQueue =
                 new PrefetchingQueue(
@@ -215,6 +237,7 @@ public class PeopleProviderDelegateTest {
         }
         if (mQueryExecutor != null) mQueryExecutor.shutdownNow();
         if (mDirectoryExecutor != null) mDirectoryExecutor.shutdownNow();
+        if (mTimeoutExecutor != null) mTimeoutExecutor.shutdownNow();
     }
 
     @Test
@@ -266,7 +289,7 @@ public class PeopleProviderDelegateTest {
                         .addLookupQuery(TEST_PACKAGE_2, List.of("lookup_key_2"))
                         .build();
 
-        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+        try (Cursor result = queryAndWaitForNotification(queryUri, queryArgs)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(2);
             List<String> names = getColumnValues(result, "display_name");
@@ -301,7 +324,7 @@ public class PeopleProviderDelegateTest {
                         .addLookupQuery(TEST_PACKAGE_2, List.of("lookup_key_2"))
                         .build();
 
-        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+        try (Cursor result = queryAndWaitForNotification(queryUri, queryArgs)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(1);
             List<String> names = getColumnValues(result, "display_name");
@@ -359,7 +382,7 @@ public class PeopleProviderDelegateTest {
                         .addPhoneQuery(TEST_PACKAGE_2, List.of("555-0003"))
                         .build();
 
-        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
+        try (Cursor result = queryAndWaitForNotification(queryUri, queryArgs)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(4);
             List<String> names = getColumnValues(result, "display_name");
@@ -372,20 +395,14 @@ public class PeopleProviderDelegateTest {
         startDelegate();
         Uri queryUri = PeopleContract.Persons.CONTENT_URI;
         Bundle queryArgs = new PeopleContract.Persons.Query.Builder().build();
-        try (Cursor result = mDelegate.query(queryUri, null, queryArgs, null)) {
-            assertThat(result).isNotNull();
-            assertThat(result.getCount()).isEqualTo(0);
-        }
+        queryAndAssertNoBackfill(queryUri, queryArgs);
     }
 
     @Test
     public void testQuery_nullQueryArgs_returnsEmptyCursor() throws Exception {
         startDelegate();
         Uri queryUri = PeopleContract.Persons.CONTENT_URI;
-        try (Cursor result = mDelegate.query(queryUri, null, null, null)) {
-            assertThat(result).isNotNull();
-            assertThat(result.getCount()).isEqualTo(0);
-        }
+        queryAndAssertNoBackfill(queryUri, null);
     }
 
     @Test
@@ -966,5 +983,50 @@ public class PeopleProviderDelegateTest {
                             }
                             return PermissionChecker.PERMISSION_HARD_DENIED;
                         });
+    }
+
+    private Cursor queryAndWaitForNotification(Uri uri, Bundle args, int expectedInitialCount)
+            throws InterruptedException {
+        CountDownLatch latch = new CountDownLatch(1);
+        doAnswer(
+                        invocation -> {
+                            latch.countDown();
+                            return null;
+                        })
+                .when(mMockNotificationDependencyManager)
+                .notifyDependents(any(), any());
+
+        // The first query would only get cache result (empty) and trigger backfill
+        try (Cursor result = mDelegate.query(uri, null, args, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(expectedInitialCount);
+        }
+
+        // The second query would get the backfilled result
+        assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
+        return mDelegate.query(uri, null, args, null);
+    }
+
+    private Cursor queryAndWaitForNotification(Uri uri, Bundle args) throws InterruptedException {
+        return queryAndWaitForNotification(uri, args, 0);
+    }
+
+    private void queryAndAssertNoBackfill(Uri uri, Bundle args, int expectedCount) {
+        try (Cursor result = mDelegate.query(uri, null, args, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(expectedCount);
+        }
+
+        // Verify the executor is idle. Since task submission is synchronous, if any task
+        // was scheduled it would already be in the queue or executing by now.
+        assertThat(mQueryExecutor.getActiveCount()).isEqualTo(0);
+        assertThat(mQueryExecutor.getQueue().isEmpty()).isTrue();
+
+        // Verify no notifications were sent
+        verify(mMockNotificationDependencyManager, never()).notifyDependents(any(), any());
+    }
+
+    private void queryAndAssertNoBackfill(Uri uri, Bundle args) {
+        queryAndAssertNoBackfill(uri, args, 0);
     }
 }
