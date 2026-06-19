@@ -10491,9 +10491,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
             case PROFILE_AS_VCARD:
                 return Contacts.CONTENT_VCARD_TYPE;
             case CONTACTS_ID_PHOTO:
+            case CONTACTS_ID_PHOTO_CORP:
             case CONTACTS_LOOKUP_PHOTO:
             case CONTACTS_LOOKUP_ID_PHOTO:
             case CONTACTS_ID_DISPLAY_PHOTO:
+            case CONTACTS_ID_DISPLAY_PHOTO_CORP:
             case CONTACTS_LOOKUP_DISPLAY_PHOTO:
             case CONTACTS_LOOKUP_ID_DISPLAY_PHOTO:
             case RAW_CONTACTS_ID_DISPLAY_PHOTO:
