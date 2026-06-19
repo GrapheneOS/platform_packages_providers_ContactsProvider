@@ -208,6 +208,38 @@ public class SinglePeopleDirectoryQuerier {
         return queryUncached(directory, uri, queryArgs, cancellationSignal, type);
     }
 
+    /** Queries the given URI using ONLY cached results. Returns null on a cache miss. */
+    @NeededForTesting
+    public @Nullable PeopleModels.PeopleQueryResult queryCachedOnly(
+            @NonNull PeopleDirectoryInfo directory, @NonNull Uri uri, @Nullable Bundle queryArgs) {
+        QueryType type = matchUri(uri);
+        if (type == null) {
+            if (Log.isLoggable(TAG, Log.ERROR)) {
+                Log.e(TAG, "Unsupported URI: " + uri);
+            }
+            throw new IllegalArgumentException("Unsupported URI: " + uri);
+        }
+        type.validateQueryArgs(queryArgs);
+
+        Cursor cachedCursor = queryCached(directory, uri, queryArgs, type);
+        if (cachedCursor != null) {
+            try {
+                if (type == QueryType.PERSON) {
+                    return new PeopleModels.PersonQueryResult(
+                            PeopleModels.cursorToPersons(
+                                    cachedCursor, directory.packageName, directory.authority));
+                } else {
+                    return new PeopleModels.GroupQueryResult(
+                            PeopleModels.cursorToGroups(
+                                    cachedCursor, directory.packageName, directory.authority));
+                }
+            } finally {
+                cachedCursor.close();
+            }
+        }
+        return null;
+    }
+
     /**
      * Evicts the cache before querying the directory which will update the cache again.
      *

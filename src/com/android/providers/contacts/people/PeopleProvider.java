@@ -52,6 +52,7 @@ import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -70,6 +71,7 @@ public class PeopleProvider extends ContentProvider {
 
     private PeopleProviderDelegate mDelegate;
     private ThreadPoolExecutor mQueryExecutor;
+    private ScheduledExecutorService mCancellationTimeoutExecutor;
     private ExecutorService mDirectoryExecutor;
 
     @Override
@@ -83,6 +85,7 @@ public class PeopleProvider extends ContentProvider {
         mQueryExecutor =
                 new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         mQueryExecutor.allowCoreThreadTimeOut(true);
+        mCancellationTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
         mDirectoryExecutor = Executors.newSingleThreadExecutor();
 
         // Create dependencies for the delegate
@@ -101,7 +104,7 @@ public class PeopleProvider extends ContentProvider {
 
         PeopleDirectoryQueryDispatcher queryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mQueryExecutor, singleDirectoryQuerier, notificationDependencyManager);
+                        mQueryExecutor, mCancellationTimeoutExecutor, singleDirectoryQuerier, notificationDependencyManager);
 
         Supplier<PrefetchingQueue> prefetchingQueueSupplier =
                 () ->
@@ -145,6 +148,9 @@ public class PeopleProvider extends ContentProvider {
         if (mQueryExecutor != null) {
             mQueryExecutor.shutdown();
         }
+        if (mCancellationTimeoutExecutor != null) {
+            mCancellationTimeoutExecutor.shutdown();
+        }
         if (mDirectoryExecutor != null) {
             mDirectoryExecutor.shutdown();
         }
@@ -152,12 +158,16 @@ public class PeopleProvider extends ContentProvider {
             if (mQueryExecutor != null && !mQueryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
                 mQueryExecutor.shutdownNow();
             }
+            if (mCancellationTimeoutExecutor != null && !mCancellationTimeoutExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
+                mCancellationTimeoutExecutor.shutdownNow();
+            }
             if (mDirectoryExecutor != null
                     && !mDirectoryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
                 mDirectoryExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
             if (mQueryExecutor != null) mQueryExecutor.shutdownNow();
+            if (mCancellationTimeoutExecutor != null) mCancellationTimeoutExecutor.shutdownNow();
             if (mDirectoryExecutor != null) mDirectoryExecutor.shutdownNow();
             Thread.currentThread().interrupt();
         }

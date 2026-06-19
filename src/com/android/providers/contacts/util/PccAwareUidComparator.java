@@ -16,7 +16,6 @@
 
 package com.android.providers.contacts.util;
 
-import android.app.privatecompute.flags.Flags;
 import android.content.Context;
 import android.os.Process;
 import android.os.UserHandle;
@@ -32,7 +31,7 @@ public final class PccAwareUidComparator {
      */
     public static boolean isSameApp(Context context, int uid1, int uid2) {
         int appUid1 = uid1;
-        if (Flags.enablePccFrameworkSupport() && Process.isPrivateComputeCoreUid(uid1)) {
+        if (Process.isPrivateComputeCoreUid(uid1)) {
             try {
                 appUid1 = context.getPackageManager().getAppUidForPrivateComputeCoreUid(uid1);
             } catch (RuntimeException e) {
@@ -40,7 +39,7 @@ public final class PccAwareUidComparator {
             }
         }
         int appUid2 = uid2;
-        if (Flags.enablePccFrameworkSupport() && Process.isPrivateComputeCoreUid(uid2)) {
+        if (Process.isPrivateComputeCoreUid(uid2)) {
             try {
                 appUid2 = context.getPackageManager().getAppUidForPrivateComputeCoreUid(uid2);
             } catch (RuntimeException e) {

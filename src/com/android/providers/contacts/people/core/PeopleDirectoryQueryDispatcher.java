@@ -18,6 +18,7 @@ package com.android.providers.contacts.people.core;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
@@ -30,11 +31,13 @@ import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -45,28 +48,32 @@ import java.util.stream.Collectors;
 public class PeopleDirectoryQueryDispatcher {
     private static final String TAG = "PeopleDirQueryDisp";
     private static final long PER_DIRECTORY_TIMEOUT_MS = 1000L;
-    private static final long OVERALL_TIMEOUT_MS = 5000L;
 
     private final ThreadPoolExecutor mQueryExecutor;
+    private final ScheduledExecutorService mCancellationTimeoutExecutor;
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
 
-    private record QueryTaskResult(
-            @Nullable PeopleModels.PeopleQueryResult queryResult,
-            @NonNull PeopleDirectoryInfo directory) {}
+    private record TargetPartition(
+            @NonNull List<PeopleModels.PeopleQueryResult> cachedResults,
+            @NonNull List<QueryArgsUtil.DirectoryQueryTarget> missTargets) {}
 
     /**
      * Constructs a new dispatcher with required dependencies.
      *
      * @param queryExecutor The executor to run queries in parallel.
+     * @param cancellationTimeoutExecutor The scheduled executor to enforce active execution
+     *     timeouts.
      * @param singleDirectoryQuerier The querier to perform queries on a single directory.
      * @param notificationDependencyManager The manager to handle notification URI dependencies.
      */
     public PeopleDirectoryQueryDispatcher(
             ThreadPoolExecutor queryExecutor,
+            ScheduledExecutorService cancellationTimeoutExecutor,
             SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             NotificationDependencyManager notificationDependencyManager) {
         mQueryExecutor = queryExecutor;
+        mCancellationTimeoutExecutor = cancellationTimeoutExecutor;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
     }
@@ -81,159 +88,196 @@ public class PeopleDirectoryQueryDispatcher {
             @NonNull Uri originalUri,
             @Nullable String[] originalProjection,
             @Nullable CancellationSignal cancellationSignal) {
+        if (targets.isEmpty()) return null;
+
         Uri notificationUri = mNotificationDependencyManager.generateNotificationUri();
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, "Generated notification URI: " + notificationUri);
         }
 
-        if (targets.isEmpty()) return null;
+        // 1. Query local SQLite cache first across all targets
+        TargetPartition partition =
+                queryCacheAndPartitionTargets(targets, originalUri, notificationUri);
 
-        ExecutorCompletionService<QueryTaskResult> completionService =
-                new ExecutorCompletionService<>(mQueryExecutor);
-
-        // 1. Submit parallel execution tasks
-        List<Future<QueryTaskResult>> futures =
-                submitQueries(
-                        targets,
-                        originalUri,
-                        notificationUri,
-                        cancellationSignal,
-                        completionService);
-
-        // 2. Collect matching directory results out-of-order under timeout limits
-        List<PeopleModels.PeopleQueryResult> results =
-                collectResults(targets.size(), completionService, cancellationSignal);
-
-        // 3. Safe cleanup: cancel any remaining running task threads
-        cancelOutstandingTasks(futures);
-
-        // TODO (b/461859503): consider returning empty cursor instead of null. We will need to move
-        // the URI matching logic to here to determine projections first.
-        if (results.isEmpty()) return null;
-
-        // 4. Map the collected POJO data models back into a projection-filtered MatrixCursor
-        // Since all results are guaranteed to be the same type, we can pick the first one to
-        // determine whether we need to convert a list of Person or Group back into a Cursor.
-        Cursor resultCursor;
-        if (results.get(0) instanceof PeopleModels.PersonQueryResult) {
-            List<PeopleModels.Person> combinedPersons =
-                    results.stream()
-                            .map(res -> ((PeopleModels.PersonQueryResult) res).persons())
-                            .flatMap(List::stream)
-                            .collect(Collectors.toList());
-            resultCursor = PeopleModels.convertPersonsToCursor(combinedPersons, originalProjection);
-        } else {
-            List<PeopleModels.Group> combinedGroups =
-                    results.stream()
-                            .map(res -> ((PeopleModels.GroupQueryResult) res).groups())
-                            .flatMap(List::stream)
-                            .collect(Collectors.toList());
-            resultCursor = PeopleModels.convertGroupsToCursor(combinedGroups, originalProjection);
+        // 2. If cache miss occurred, trigger asynchronous backfill ONLY for missing targets
+        if (!partition.missTargets().isEmpty()) {
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(TAG, "Cache miss detected. Triggering asynchronous fast priority backfill.");
+            }
+            dispatchQueriesForBackfillAsync(partition.missTargets(), originalUri, notificationUri);
         }
 
-        // 5. Populate cursor notification extras metadata context
-        Bundle extras = new Bundle();
-        // We don't use setNotificationUri because the setNotificationUri API seems to have a
-        // bug (b/37056032), OR may not be used for the intended purpose, where the result
-        // cursor's getNotificationUri in a different process would not get the set URI (it will
-        // get null).
-        extras.putParcelable(PeopleContract.EXTRA_NOTIFICATION_URI, notificationUri);
-        resultCursor.setExtras(extras);
+        // 3. Convert results or return empty MatrixCursor fallback
+        if (partition.cachedResults().isEmpty()) {
+            return createEmptyCursorWithNotification(
+                    originalUri, originalProjection, notificationUri);
+        }
 
+        // 4. Return cached results with notification URI attached so clients can listen for
+        // updates
+        Cursor resultCursor =
+                convertResultsToCursor(
+                        partition.cachedResults(), originalProjection, notificationUri);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, "Set notification URI: " + notificationUri);
         }
-
         return resultCursor;
     }
 
-    @NonNull
-    private List<Future<QueryTaskResult>> submitQueries(
+    private TargetPartition queryCacheAndPartitionTargets(
             @NonNull List<QueryArgsUtil.DirectoryQueryTarget> targets,
             @NonNull Uri originalUri,
-            @NonNull Uri notificationUri,
-            @Nullable CancellationSignal cancellationSignal,
-            @NonNull ExecutorCompletionService<QueryTaskResult> completionService) {
-        List<Future<QueryTaskResult>> futures = new ArrayList<>();
+            @NonNull Uri notificationUri) {
+        List<PeopleModels.PeopleQueryResult> cachedResults = new ArrayList<>();
+        List<QueryArgsUtil.DirectoryQueryTarget> missTargets = new ArrayList<>();
         for (QueryArgsUtil.DirectoryQueryTarget target : targets) {
             PeopleDirectoryInfo directory = target.directory();
             Bundle singleArgs = target.queryArgs();
             Uri singleUri =
                     originalUri.buildUpon().authority(directory.authority).clearQuery().build();
             mNotificationDependencyManager.addDependency(notificationUri, singleUri, singleArgs);
-
-            futures.add(
-                    completionService.submit(
-                            () -> {
-                                PeopleModels.PeopleQueryResult res =
-                                        mSingleDirectoryQuerier.query(
-                                                directory,
-                                                singleUri,
-                                                singleArgs,
-                                                cancellationSignal);
-                                return new QueryTaskResult(res, directory);
-                            }));
+            PeopleModels.PeopleQueryResult res =
+                    mSingleDirectoryQuerier.queryCachedOnly(directory, singleUri, singleArgs);
+            if (res != null) {
+                cachedResults.add(res);
+            } else {
+                missTargets.add(target);
+            }
         }
-        return futures;
+        return new TargetPartition(cachedResults, missTargets);
     }
 
-    @NonNull
-    private List<PeopleModels.PeopleQueryResult> collectResults(
-            int totalCount,
-            @NonNull ExecutorCompletionService<QueryTaskResult> completionService,
-            @Nullable CancellationSignal cancellationSignal) {
+    private Cursor createEmptyCursorWithNotification(
+            @NonNull Uri originalUri,
+            @Nullable String[] originalProjection,
+            @NonNull Uri notificationUri) {
+        PeopleProviderUriType type = PeopleProviderUriType.matchUri(originalUri);
+        String[] actualProjection =
+                originalProjection != null
+                        ? originalProjection
+                        : (type != null ? type.getProjection() : new String[0]);
+        MatrixCursor emptyCursor = new MatrixCursor(actualProjection);
+        Bundle extras = new Bundle();
+        extras.putParcelable(PeopleContract.EXTRA_NOTIFICATION_URI, notificationUri);
+        emptyCursor.setExtras(extras);
+        return emptyCursor;
+    }
 
-        // NOTE: this code is not strictly respecting PER_DIRECTORY_TIMEOUT_MS. There is nothing
-        // we can do if a directory does not respect the cancellation signal, and therefore causing
-        // a thread leak. It is worth thinking about a defensive mechanism to mitigate this.
+    private Cursor convertResultsToCursor(
+            @NonNull List<PeopleModels.PeopleQueryResult> cachedResults,
+            @Nullable String[] originalProjection,
+            @NonNull Uri notificationUri) {
+        Cursor resultCursor;
+        if (cachedResults.get(0) instanceof PeopleModels.PersonQueryResult) {
+            List<PeopleModels.Person> combinedPersons =
+                    cachedResults.stream()
+                            .map(res -> ((PeopleModels.PersonQueryResult) res).persons())
+                            .flatMap(List::stream)
+                            .collect(Collectors.toList());
+            resultCursor = PeopleModels.convertPersonsToCursor(combinedPersons, originalProjection);
+        } else {
+            List<PeopleModels.Group> combinedGroups =
+                    cachedResults.stream()
+                            .map(res -> ((PeopleModels.GroupQueryResult) res).groups())
+                            .flatMap(List::stream)
+                            .collect(Collectors.toList());
+            resultCursor = PeopleModels.convertGroupsToCursor(combinedGroups, originalProjection);
+        }
+        Bundle extras = new Bundle();
+        extras.putParcelable(PeopleContract.EXTRA_NOTIFICATION_URI, notificationUri);
+        resultCursor.setExtras(extras);
+        return resultCursor;
+    }
 
-        List<PeopleModels.PeopleQueryResult> results = new ArrayList<>();
-        long startTime = System.currentTimeMillis();
+    /** Asynchronously dispatches backfill queries to the fixed thread pool. */
+    private void dispatchQueriesForBackfillAsync(
+            @NonNull List<QueryArgsUtil.DirectoryQueryTarget> targets,
+            @NonNull Uri originalUri,
+            @NonNull Uri notificationUri) {
+        if (targets.isEmpty()) return;
 
-        int collectedOrFailed = 0;
-        while (collectedOrFailed < totalCount) {
-            if (cancellationSignal != null && cancellationSignal.isCanceled()) {
-                break;
-            }
-            long elapsed = System.currentTimeMillis() - startTime;
-            long remainingOverall = OVERALL_TIMEOUT_MS - elapsed;
-            if (remainingOverall <= 0) {
-                if (Log.isLoggable(TAG, Log.WARN)) {
-                    Log.w(TAG, "Overall timeout reached during collection.");
-                }
-                break;
-            }
-            long waitTime = Math.min(PER_DIRECTORY_TIMEOUT_MS, remainingOverall);
-            try {
-                Future<QueryTaskResult> completedFuture =
-                        completionService.poll(waitTime, TimeUnit.MILLISECONDS);
-                if (completedFuture != null) {
-                    collectedOrFailed++;
-                    QueryTaskResult taskResult = completedFuture.get();
-                    if (taskResult.queryResult() != null) {
-                        results.add(taskResult.queryResult());
+        AtomicInteger remainingTasks = new AtomicInteger(targets.size());
+        AtomicBoolean cacheUpdated = new AtomicBoolean(false);
+
+        for (QueryArgsUtil.DirectoryQueryTarget target : targets) {
+            executeSingleBackfillTask(
+                    target, originalUri, notificationUri, remainingTasks, cacheUpdated);
+        }
+    }
+
+    private void executeSingleBackfillTask(
+            @NonNull QueryArgsUtil.DirectoryQueryTarget target,
+            @NonNull Uri originalUri,
+            @NonNull Uri notificationUri,
+            @NonNull AtomicInteger remainingTasks,
+            @NonNull AtomicBoolean cacheUpdated) {
+        PeopleDirectoryInfo directory = target.directory();
+        Bundle singleArgs = target.queryArgs();
+        Uri singleUri = originalUri.buildUpon().authority(directory.authority).clearQuery().build();
+
+        mQueryExecutor.execute(
+                () -> {
+                    AtomicBoolean completedOrCancelled = new AtomicBoolean(false);
+                    CancellationSignal cancelSignal = new CancellationSignal();
+
+                    // Instantly schedule active execution cancellation timer.
+                    ScheduledFuture<?> timer = null;
+                    try {
+                        timer =
+                                mCancellationTimeoutExecutor.schedule(
+                                        () -> {
+                                            if (completedOrCancelled.compareAndSet(false, true)) {
+                                                Log.w(
+                                                        TAG,
+                                                        "Directory backfill timed out: "
+                                                                + directory.packageName);
+                                                cancelSignal.cancel();
+                                                checkBatchCompletionAndNotify(
+                                                        remainingTasks,
+                                                        cacheUpdated,
+                                                        singleUri,
+                                                        singleArgs);
+                                            }
+                                        },
+                                        PER_DIRECTORY_TIMEOUT_MS,
+                                        TimeUnit.MILLISECONDS);
+
+                        PeopleModels.PeopleQueryResult res =
+                                mSingleDirectoryQuerier.query(
+                                        directory, singleUri, singleArgs, cancelSignal);
+                        if (completedOrCancelled.compareAndSet(false, true)) {
+                            timer.cancel(false);
+                            if (res != null) {
+                                cacheUpdated.set(true);
+                            }
+                            checkBatchCompletionAndNotify(
+                                    remainingTasks, cacheUpdated, singleUri, singleArgs);
+                        }
+                    } catch (Exception e) {
+                        if (completedOrCancelled.compareAndSet(false, true)) {
+                            if (timer != null) {
+                                timer.cancel(false);
+                            }
+                            Log.e(
+                                    TAG,
+                                    "Directory backfill task failed for " + directory.packageName,
+                                    e);
+                            checkBatchCompletionAndNotify(
+                                    remainingTasks, cacheUpdated, singleUri, singleArgs);
+                        }
                     }
-                } else {
-                    Log.w(TAG, "A directory query timed out under the directory timeout limit.");
-                }
-            } catch (InterruptedException e) {
-                Log.e(TAG, "Interrupted waiting for directory results", e);
-                Thread.currentThread().interrupt();
-                break;
-            } catch (ExecutionException e) {
-                Log.e(TAG, "Directory query task failed", e);
-            } catch (Exception e) {
-                Log.e(TAG, "Unexpected error fetching finished directory task", e);
-            }
-        }
-        return results;
+                });
     }
 
-    private void cancelOutstandingTasks(@NonNull List<Future<QueryTaskResult>> futures) {
-        for (Future<QueryTaskResult> f : futures) {
-            if (!f.isDone()) {
-                f.cancel(true);
-            }
+    private void checkBatchCompletionAndNotify(
+            @NonNull AtomicInteger remainingTasks,
+            @NonNull AtomicBoolean cacheUpdated,
+            @NonNull Uri dependencyUri,
+            @Nullable Bundle dependencyArgs) {
+        // Only notify if the backfill batch finishes its run (all successful, failed, or
+        // cancelled), and at least one backfill task was successful
+        if (remainingTasks.decrementAndGet() == 0 && cacheUpdated.get()) {
+            mNotificationDependencyManager.notifyDependents(dependencyUri, dependencyArgs);
         }
     }
 }
