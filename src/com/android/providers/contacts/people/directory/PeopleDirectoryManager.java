@@ -131,4 +131,8 @@ public class PeopleDirectoryManager {
     public List<PeopleDirectoryInfo> getAllDirectoryInfos() {
         return mPeopleDirectoryDao.getDirectoryInfos();
     }
+
+    public void close() {
+        mPeopleDirectoryDao.close();
+    }
 }
