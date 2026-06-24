@@ -10107,7 +10107,7 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     public void testDefaultAccountSetAndQuery() {
         Bundle response = mResolver.call(ContactsContract.AUTHORITY_URI,
                 Settings.QUERY_DEFAULT_ACCOUNT_METHOD, null, null);
-        Account account = response.getParcelable(Settings.KEY_DEFAULT_ACCOUNT);
+        Account account = response.getParcelable(Settings.KEY_DEFAULT_ACCOUNT, Account.class);
         assertNull(account);
 
         mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
@@ -10121,7 +10121,7 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
 
         response = mResolver.call(ContactsContract.AUTHORITY_URI,
                 Settings.QUERY_DEFAULT_ACCOUNT_METHOD, null, null);
-        account = response.getParcelable(Settings.KEY_DEFAULT_ACCOUNT);
+        account = response.getParcelable(Settings.KEY_DEFAULT_ACCOUNT, Account.class);
         assertEquals("account1", account.name);
         assertEquals("account type1", account.type);
 
@@ -10132,7 +10132,7 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
 
         response = mResolver.call(ContactsContract.AUTHORITY_URI,
                 Settings.QUERY_DEFAULT_ACCOUNT_METHOD, null, null);
-        account = response.getParcelable(Settings.KEY_DEFAULT_ACCOUNT);
+        account = response.getParcelable(Settings.KEY_DEFAULT_ACCOUNT, Account.class);
         assertNull(account);
     }
 
@@ -10793,8 +10793,8 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                 ContactsContract.Authorization.AUTHORIZATION_METHOD,
                 null,
                 uriBundle);
-        return (Uri) authResponse.getParcelable(
-                ContactsContract.Authorization.KEY_AUTHORIZED_URI);
+        return authResponse.getParcelable(
+                ContactsContract.Authorization.KEY_AUTHORIZED_URI, Uri.class);
     }
 
     /**

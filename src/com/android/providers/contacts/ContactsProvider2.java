@@ -1697,8 +1697,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         public void onReceive(Context context, Intent intent) {
             if (TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED.equals(intent.getAction())) {
                 PhoneAccountHandle phoneAccountHandle =
-                        (PhoneAccountHandle) intent.getParcelableExtra(
-                                TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE);
+                        intent.getParcelableExtra(
+                                TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
+                                PhoneAccountHandle.class);
                 Log.i(TAG, "onReceive ACTION_PHONE_ACCOUNT_REGISTERED pending? "
                         + mContactsHelper.getPhoneAccountHandleMigrationUtils()
                                 .isPhoneAccountMigrationPending());
@@ -2712,7 +2713,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
         boolean enableCallMethodLogging = logCallMethod();
 
         if (Authorization.AUTHORIZATION_METHOD.equals(method)) {
-            Uri uri = extras.getParcelable(Authorization.KEY_URI_TO_AUTHORIZE);
+            Uri uri = extras.getParcelable(Authorization.KEY_URI_TO_AUTHORIZE, Uri.class);
 
             ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
 
