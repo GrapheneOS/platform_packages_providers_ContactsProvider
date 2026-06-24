@@ -293,8 +293,9 @@ public class CallLogProvider extends ContentProvider {
         public void onReceive(Context context, Intent intent) {
             if (TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED.equals(intent.getAction())) {
                 PhoneAccountHandle phoneAccountHandle =
-                        (PhoneAccountHandle) intent.getParcelableExtra(
-                                TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE);
+                        intent.getParcelableExtra(
+                                TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE,
+                                PhoneAccountHandle.class);
                 if (mDbHelper.getPhoneAccountHandleMigrationUtils()
                         .isPhoneAccountMigrationPending()
                         && TELEPHONY_COMPONENT_NAME.equals(
@@ -1306,7 +1307,7 @@ public class CallLogProvider extends ContentProvider {
             Log.e(TAG, "Failed to sync call composer pics -- invalid return from call()");
             return;
         }
-        List<Uri> urisToCopy = result.getParcelableArrayList(EXTRA_RESULT_URIS);
+        List<Uri> urisToCopy = result.getParcelableArrayList(EXTRA_RESULT_URIS, Uri.class);
         Log.i(TAG, "Syncing call composer pics -- got " + urisToCopy);
         for (Uri uri : urisToCopy) {
             try {
