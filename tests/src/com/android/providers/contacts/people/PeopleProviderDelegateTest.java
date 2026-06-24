@@ -110,6 +110,7 @@ public class PeopleProviderDelegateTest {
     private PeopleProviderDelegate mDelegate;
     private FakePackageManager mPackageManager;
     private int mPrefetchPushCount = 0;
+    private BroadcastReceiver mPackageChangeReceiver;
 
     private PeopleDirectoryManager mDirectoryManager;
     private PeopleCacheRepository mPrefetchDb;
@@ -715,6 +716,75 @@ public class PeopleProviderDelegateTest {
                                 extras));
     }
 
+    @Test
+    public void testPackageChangeReceiver_actionPackageChanged() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        // Add a second directory to package manager after start
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+
+        // Simulate ACTION_PACKAGE_CHANGED broadcast
+        Intent intent = new Intent(Intent.ACTION_PACKAGE_CHANGED);
+        mPackageChangeReceiver.onReceive(mContext, intent);
+
+        // Verify that the new directory was discovered
+        waitForDirectories(2);
+    }
+
+    @Test
+    public void testPackageChangeReceiver_actionPackageAdded() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        // Add a second directory to package manager after start
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+
+        // Simulate ACTION_PACKAGE_ADDED broadcast
+        Intent intent = new Intent(Intent.ACTION_PACKAGE_ADDED);
+        mPackageChangeReceiver.onReceive(mContext, intent);
+
+        // Verify that the new directory was discovered
+        waitForDirectories(2);
+    }
+
+    @Test
+    public void testPackageChangeReceiver_actionPackageRemoved() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+        startDelegate();
+        waitForDirectories(2);
+
+        // Remove the second directory from package manager
+        mPackageManager.removePackage(TEST_PACKAGE_2);
+
+        // Simulate ACTION_PACKAGE_REMOVED broadcast
+        Intent intent = new Intent(Intent.ACTION_PACKAGE_REMOVED);
+        mPackageChangeReceiver.onReceive(mContext, intent);
+
+        // Verify that the directory was removed
+        waitForDirectories(1);
+    }
+
+    @Test
+    public void testPackageChangeReceiver_actionPackageReplaced() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        // Add a second directory to package manager after start
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+
+        // Simulate ACTION_PACKAGE_REPLACED broadcast
+        Intent intent = new Intent(Intent.ACTION_PACKAGE_REPLACED);
+        mPackageChangeReceiver.onReceive(mContext, intent);
+
+        // Verify that the new directory was discovered
+        waitForDirectories(2);
+    }
+
     private IsolatedContext createIsolatedContext(Context targetContext) {
         MockContext mockContext =
                 new MockContext() {
@@ -796,6 +866,7 @@ public class PeopleProviderDelegateTest {
                     @Override
                     public Intent registerReceiver(
                             BroadcastReceiver receiver, IntentFilter filter) {
+                        mPackageChangeReceiver = receiver;
                         return null;
                     }
 
@@ -819,6 +890,16 @@ public class PeopleProviderDelegateTest {
                     return service;
                 }
                 return renamingContext.getSystemService(name);
+            }
+
+            @Override
+            public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
+                return renamingContext.registerReceiver(receiver, filter);
+            }
+
+            @Override
+            public void unregisterReceiver(BroadcastReceiver receiver) {
+                renamingContext.unregisterReceiver(receiver);
             }
         };
     }
@@ -882,6 +963,11 @@ public class PeopleProviderDelegateTest {
             pkg.packageName = provider.packageName;
             pkg.providers = new ProviderInfo[] {provider};
             mPackages.add(pkg);
+        }
+
+        void removePackage(String packageName) {
+            mPackages.removeIf(
+                    pkg -> pkg.packageName != null && pkg.packageName.equals(packageName));
         }
 
         @Override
