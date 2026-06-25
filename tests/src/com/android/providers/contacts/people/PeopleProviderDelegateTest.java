@@ -50,9 +50,14 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.ComponentName;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.content.pm.PackageManager.Property;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.database.ContentObserver;
+import java.util.HashMap;
+import java.util.Map;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -939,9 +944,15 @@ public class PeopleProviderDelegateTest {
         ProviderInfo info = new ProviderInfo();
         info.authority = authority;
         info.packageName = packageName;
+        info.name = packageName + ".Provider";
         info.metaData = new Bundle();
-        info.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_METADATA, true);
+        info.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_PROPERTY, true);
         mPackageManager.addProvider(info);
+
+        ComponentName componentName = new ComponentName(packageName, info.name);
+        Property property = new Property(
+                PeopleContract.Directory.DIRECTORY_PROPERTY, true, packageName, info.name);
+        mPackageManager.addProperty(componentName, property);
 
         FakePeopleDirectory provider = new FakePeopleDirectory();
         provider.resultCursor = cursor;
@@ -952,7 +963,22 @@ public class PeopleProviderDelegateTest {
 
     private static class FakePackageManager extends MockPackageManager {
         private final List<PackageInfo> mPackages = new ArrayList<>();
+        private final Map<ComponentName, Property> mProperties = new HashMap<>();
         private boolean mResolveIntentActivitiesSucceeds = true;
+
+        void addProperty(ComponentName componentName, Property property) {
+            mProperties.put(componentName, property);
+        }
+
+        @Override
+        public Property getProperty(String propertyName, ComponentName componentName)
+                throws NameNotFoundException {
+            Property property = mProperties.get(componentName);
+            if (property != null && property.getName().equals(propertyName)) {
+                return property;
+            }
+            throw new NameNotFoundException("Property " + propertyName + " not found for " + componentName);
+        }
 
         void setResolveIntentActivitiesSucceeds(boolean succeeds) {
             mResolveIntentActivitiesSucceeds = succeeds;
