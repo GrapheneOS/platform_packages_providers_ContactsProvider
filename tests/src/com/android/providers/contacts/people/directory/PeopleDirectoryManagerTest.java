@@ -85,7 +85,7 @@ public class PeopleDirectoryManagerTest {
 
         // Package with a valid PeopleDirectory provider but false metadata
         PackageInfo pkg3 = createPackageInfo("com.test.pkg3", "com.test.pkg3.auth", true);
-        pkg3.providers[0].metaData.putBoolean(PeopleContract.Directory.DIRECTORY_METADATA, false);
+        pkg3.providers[0].metaData.putBoolean(PeopleContract.Directory.DIRECTORY_PROPERTY, false);
         packages.add(pkg3);
 
         mMockPackageManager.setInstalledPackages(packages);

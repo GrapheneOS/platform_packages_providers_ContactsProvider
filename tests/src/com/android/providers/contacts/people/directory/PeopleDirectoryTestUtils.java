@@ -30,9 +30,10 @@ public final class PeopleDirectoryTestUtils {
         ProviderInfo provider = new ProviderInfo();
         provider.authority = authority;
         provider.packageName = packageName;
+        provider.name = packageName + ".Provider";
         if (isPeopleProvider) {
             provider.metaData = new Bundle();
-            provider.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_METADATA, true);
+            provider.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_PROPERTY, true);
         }
         return provider;
     }
