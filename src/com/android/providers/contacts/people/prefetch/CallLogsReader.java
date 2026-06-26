@@ -92,6 +92,16 @@ public class CallLogsReader {
         queryArgs.putInt(
                 ContentResolver.QUERY_ARG_SORT_DIRECTION,
                 ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+        queryArgs.putString(
+                ContentResolver.QUERY_ARG_SQL_SELECTION,
+                CallLog.Calls.CACHED_LOOKUP_URI
+                        + " IS NOT NULL AND "
+                        + CallLog.Calls.CACHED_LOOKUP_URI
+                        + " != '' AND "
+                        + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
+                        + " IS NOT NULL AND "
+                        + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
+                        + " != ''");
 
         // Clear calling identity to ensure we can read CallLog using the provider's own
         // permissions, regardless of the caller's permissions.

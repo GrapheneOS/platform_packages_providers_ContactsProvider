@@ -302,6 +302,18 @@ public class CallLogsReaderTest {
         return cursor;
     }
 
+    @Test
+    public void testReadLookupKeys_sqlSelectionPassed() {
+        mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
+        mCallLogsReader.readLookupKeys(200, chunk -> {});
+        Bundle queryArgs = mFakeProvider.getCapturedQueryArgs();
+        assertThat(queryArgs).isNotNull();
+        String selection = queryArgs.getString(ContentResolver.QUERY_ARG_SQL_SELECTION);
+        assertThat(selection).isNotNull();
+        assertThat(selection).contains(CallLog.Calls.CACHED_LOOKUP_URI);
+        assertThat(selection).contains(CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME);
+    }
+
     private static class FakeContentProvider extends ContentProvider {
         private Cursor mCursor;
         private RuntimeException mException;
