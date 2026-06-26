@@ -140,8 +140,7 @@ public class PeopleProviderDelegate {
                         }
                         if (Intent.ACTION_PACKAGE_ADDED.equals(action)
                                 || Intent.ACTION_PACKAGE_REMOVED.equals(action)
-                                || Intent.ACTION_PACKAGE_REPLACED.equals(action)
-                                || Intent.ACTION_PACKAGE_CHANGED.equals(action)) {
+                                || Intent.ACTION_PACKAGE_REPLACED.equals(action)) {
                             if (Log.isLoggable(TAG, Log.DEBUG)) {
                                 Log.d(TAG, "Package change detected, rediscovering directories.");
                             }
@@ -153,7 +152,6 @@ public class PeopleProviderDelegate {
         intentFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         intentFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         intentFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
-        intentFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
         intentFilter.addDataScheme("package");
         mContext.registerReceiver(mPackageChangeReceiver, intentFilter);
     }
@@ -164,9 +162,6 @@ public class PeopleProviderDelegate {
         }
         if (mPrefetchDb != null) {
             mPrefetchDb.close();
-        }
-        if (mDirectoryManager != null) {
-            mDirectoryManager.close();
         }
         if (mPackageChangeReceiver != null) {
             mContext.unregisterReceiver(mPackageChangeReceiver);
@@ -373,9 +368,10 @@ public class PeopleProviderDelegate {
 
     private void enforceManageContactsPermissions() {
         if (Flags.manageContactsPermissionEnabled()) {
-            ContactsPermissions.enforceCallingOrSelfPermission(
-                    mContext, Manifest.permission.MANAGE_CONTACTS);
-        } else {
+            ContactsPermissions.enforceCallingOrSelfPermission(mContext,
+                    Manifest.permission.MANAGE_CONTACTS);
+        }
+        else {
             mContext.enforceCallingOrSelfPermission(
                     Manifest.permission.READ_CONTACTS,
                     "READ_CONTACTS permission required to access People Provider");
