@@ -15,6 +15,7 @@
  */
 package com.android.providers.contacts.people.directory;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
@@ -67,8 +68,7 @@ public class PeopleDirectoryManager {
 
         List<ProviderInfo> providers =
                 // UID param is ignored when processName is null.
-                packageManager.queryContentProviders(
-                        /* processName= */ null, /* uid= */ 0, PackageManager.GET_META_DATA);
+                packageManager.queryContentProviders(/* processName= */ null, /* uid= */ 0, 0);
         if (providers != null) {
             Map<String, List<ProviderInfo>> providersByPackage = new HashMap<>();
             for (ProviderInfo provider : providers) {
@@ -98,8 +98,19 @@ public class PeopleDirectoryManager {
     }
 
     private boolean isPeopleProvider(ProviderInfo provider) {
-        return provider.metaData != null
-                && provider.metaData.getBoolean(PeopleContract.Directory.DIRECTORY_METADATA);
+        if (provider.packageName != null && provider.name != null) {
+            try {
+                PackageManager.Property property =
+                        mContext.getPackageManager()
+                                .getProperty(
+                                        PeopleContract.Directory.DIRECTORY_PROPERTY,
+                                        new ComponentName(provider.packageName, provider.name));
+                return property != null && property.getBoolean();
+            } catch (PackageManager.NameNotFoundException e) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /**
@@ -130,9 +141,5 @@ public class PeopleDirectoryManager {
      */
     public List<PeopleDirectoryInfo> getAllDirectoryInfos() {
         return mPeopleDirectoryDao.getDirectoryInfos();
-    }
-
-    public void close() {
-        mPeopleDirectoryDao.close();
     }
 }

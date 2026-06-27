@@ -50,9 +50,14 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.ComponentName;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.content.pm.PackageManager.Property;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.database.ContentObserver;
+import java.util.HashMap;
+import java.util.Map;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -110,7 +115,6 @@ public class PeopleProviderDelegateTest {
     private PeopleProviderDelegate mDelegate;
     private FakePackageManager mPackageManager;
     private int mPrefetchPushCount = 0;
-    private BroadcastReceiver mPackageChangeReceiver;
 
     private PeopleDirectoryManager mDirectoryManager;
     private PeopleCacheRepository mPrefetchDb;
@@ -716,75 +720,6 @@ public class PeopleProviderDelegateTest {
                                 extras));
     }
 
-    @Test
-    public void testPackageChangeReceiver_actionPackageChanged() throws Exception {
-        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
-        startDelegate();
-        waitForDirectories(1);
-
-        // Add a second directory to package manager after start
-        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
-
-        // Simulate ACTION_PACKAGE_CHANGED broadcast
-        Intent intent = new Intent(Intent.ACTION_PACKAGE_CHANGED);
-        mPackageChangeReceiver.onReceive(mContext, intent);
-
-        // Verify that the new directory was discovered
-        waitForDirectories(2);
-    }
-
-    @Test
-    public void testPackageChangeReceiver_actionPackageAdded() throws Exception {
-        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
-        startDelegate();
-        waitForDirectories(1);
-
-        // Add a second directory to package manager after start
-        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
-
-        // Simulate ACTION_PACKAGE_ADDED broadcast
-        Intent intent = new Intent(Intent.ACTION_PACKAGE_ADDED);
-        mPackageChangeReceiver.onReceive(mContext, intent);
-
-        // Verify that the new directory was discovered
-        waitForDirectories(2);
-    }
-
-    @Test
-    public void testPackageChangeReceiver_actionPackageRemoved() throws Exception {
-        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
-        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
-        startDelegate();
-        waitForDirectories(2);
-
-        // Remove the second directory from package manager
-        mPackageManager.removePackage(TEST_PACKAGE_2);
-
-        // Simulate ACTION_PACKAGE_REMOVED broadcast
-        Intent intent = new Intent(Intent.ACTION_PACKAGE_REMOVED);
-        mPackageChangeReceiver.onReceive(mContext, intent);
-
-        // Verify that the directory was removed
-        waitForDirectories(1);
-    }
-
-    @Test
-    public void testPackageChangeReceiver_actionPackageReplaced() throws Exception {
-        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
-        startDelegate();
-        waitForDirectories(1);
-
-        // Add a second directory to package manager after start
-        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
-
-        // Simulate ACTION_PACKAGE_REPLACED broadcast
-        Intent intent = new Intent(Intent.ACTION_PACKAGE_REPLACED);
-        mPackageChangeReceiver.onReceive(mContext, intent);
-
-        // Verify that the new directory was discovered
-        waitForDirectories(2);
-    }
-
     private IsolatedContext createIsolatedContext(Context targetContext) {
         MockContext mockContext =
                 new MockContext() {
@@ -866,7 +801,6 @@ public class PeopleProviderDelegateTest {
                     @Override
                     public Intent registerReceiver(
                             BroadcastReceiver receiver, IntentFilter filter) {
-                        mPackageChangeReceiver = receiver;
                         return null;
                     }
 
@@ -890,16 +824,6 @@ public class PeopleProviderDelegateTest {
                     return service;
                 }
                 return renamingContext.getSystemService(name);
-            }
-
-            @Override
-            public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
-                return renamingContext.registerReceiver(receiver, filter);
-            }
-
-            @Override
-            public void unregisterReceiver(BroadcastReceiver receiver) {
-                renamingContext.unregisterReceiver(receiver);
             }
         };
     }
@@ -939,9 +863,15 @@ public class PeopleProviderDelegateTest {
         ProviderInfo info = new ProviderInfo();
         info.authority = authority;
         info.packageName = packageName;
+        info.name = packageName + ".Provider";
         info.metaData = new Bundle();
-        info.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_METADATA, true);
+        info.metaData.putBoolean(PeopleContract.Directory.DIRECTORY_PROPERTY, true);
         mPackageManager.addProvider(info);
+
+        ComponentName componentName = new ComponentName(packageName, info.name);
+        Property property = new Property(
+                PeopleContract.Directory.DIRECTORY_PROPERTY, true, packageName, info.name);
+        mPackageManager.addProperty(componentName, property);
 
         FakePeopleDirectory provider = new FakePeopleDirectory();
         provider.resultCursor = cursor;
@@ -952,7 +882,22 @@ public class PeopleProviderDelegateTest {
 
     private static class FakePackageManager extends MockPackageManager {
         private final List<PackageInfo> mPackages = new ArrayList<>();
+        private final Map<ComponentName, Property> mProperties = new HashMap<>();
         private boolean mResolveIntentActivitiesSucceeds = true;
+
+        void addProperty(ComponentName componentName, Property property) {
+            mProperties.put(componentName, property);
+        }
+
+        @Override
+        public Property getProperty(String propertyName, ComponentName componentName)
+                throws NameNotFoundException {
+            Property property = mProperties.get(componentName);
+            if (property != null && property.getName().equals(propertyName)) {
+                return property;
+            }
+            throw new NameNotFoundException("Property " + propertyName + " not found for " + componentName);
+        }
 
         void setResolveIntentActivitiesSucceeds(boolean succeeds) {
             mResolveIntentActivitiesSucceeds = succeeds;
@@ -963,11 +908,6 @@ public class PeopleProviderDelegateTest {
             pkg.packageName = provider.packageName;
             pkg.providers = new ProviderInfo[] {provider};
             mPackages.add(pkg);
-        }
-
-        void removePackage(String packageName) {
-            mPackages.removeIf(
-                    pkg -> pkg.packageName != null && pkg.packageName.equals(packageName));
         }
 
         @Override

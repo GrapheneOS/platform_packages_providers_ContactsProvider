@@ -162,8 +162,4 @@ class PeopleDirectoryDao {
                         cursor.getColumnIndexOrThrow(PeopleDirectoryDbHelper.COLUMN_PACKAGE_NAME));
         return new PeopleDirectoryInfo(id, authority, packageName);
     }
-
-    void close() {
-        mDbHelper.close();
-    }
 }

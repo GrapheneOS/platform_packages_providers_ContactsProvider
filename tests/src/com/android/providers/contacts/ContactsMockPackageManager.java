@@ -15,6 +15,7 @@
  */
 package com.android.providers.contacts;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -36,10 +37,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Mock {@link PackageManager} that knows about a specific set of packages
- * to help test security models. Because {@link Binder#getCallingUid()}
- * can't be mocked, you'll have to find your mock-UID manually using your
- * {@link Context#getPackageName()}.
+ * Mock {@link PackageManager} that knows about a specific set of packages to help test security
+ * models. Because {@link Binder#getCallingUid()} can't be mocked, you'll have to find your mock-UID
+ * manually using your {@link Context#getPackageName()}.
  */
 public class ContactsMockPackageManager extends MockPackageManager {
 
@@ -54,9 +54,7 @@ public class ContactsMockPackageManager extends MockPackageManager {
         mRealContext = realContext;
     }
 
-    /**
-     * Add a UID-to-package mapping, which is then stored internally.
-     */
+    /** Add a UID-to-package mapping, which is then stored internally. */
     public void addPackage(int packageUid, String packageName) {
         mForward.put(packageUid, packageName);
         mReverse.put(packageName, packageUid);
@@ -71,14 +69,16 @@ public class ContactsMockPackageManager extends MockPackageManager {
 
     /** Fake that the given permission is granted to the given package. */
     public void grantRuntimePermission(String packageName, String permission) {
-        mGrantedPermissionsByPackageName.computeIfAbsent(packageName,
-                (k) -> new HashSet<>()).add(permission);
+        mGrantedPermissionsByPackageName
+                .computeIfAbsent(packageName, (k) -> new HashSet<>())
+                .add(permission);
     }
 
     /** Fake that the given permission is not granted to the given package. */
     public void revokeRuntimePermission(String packageName, String permission) {
-        mGrantedPermissionsByPackageName.computeIfAbsent(packageName,
-                (k) -> new HashSet<>()).remove(permission);
+        mGrantedPermissionsByPackageName
+                .computeIfAbsent(packageName, (k) -> new HashSet<>())
+                .remove(permission);
     }
 
     @Override
@@ -92,7 +92,7 @@ public class ContactsMockPackageManager extends MockPackageManager {
         if (packageName != null) {
             return new String[] {packageName};
         } else if (mPackages != null) {
-            return new String[] { mPackages.get(0).packageName };
+            return new String[] {mPackages.get(0).packageName};
         } else {
             return new String[] {};
         }
@@ -149,8 +149,8 @@ public class ContactsMockPackageManager extends MockPackageManager {
     }
 
     @Override
-    public List<ProviderInfo> queryContentProviders(String processName, int uid, int flags,
-            String metaDataKey) {
+    public List<ProviderInfo> queryContentProviders(
+            String processName, int uid, int flags, String metaDataKey) {
         final List<ProviderInfo> ret = new ArrayList<>();
         final List<PackageInfo> packages = getInstalledPackages(flags);
         if (packages == null) {
@@ -172,22 +172,24 @@ public class ContactsMockPackageManager extends MockPackageManager {
         }
         return ret;
     }
+
     @Override
     public List<ProviderInfo> queryContentProviders(String processName, int uid, int flags) {
         return queryContentProviders(processName, uid, flags, null);
     }
 
-
     @Override
     public int checkPermission(String permission, String packageName) {
-        return mGrantedPermissionsByPackageName.getOrDefault(packageName,
-                Collections.emptySet()).contains(permission) ? PERMISSION_GRANTED
+        return mGrantedPermissionsByPackageName
+                        .getOrDefault(packageName, Collections.emptySet())
+                        .contains(permission)
+                ? PERMISSION_GRANTED
                 : PERMISSION_DENIED;
     }
 
     @Override
-    public List<ResolveInfo> queryIntentActivitiesAsUser(Intent intent, ResolveInfoFlags flags,
-            UserHandle user) {
+    public List<ResolveInfo> queryIntentActivitiesAsUser(
+            Intent intent, ResolveInfoFlags flags, UserHandle user) {
         return new ArrayList<>();
     }
 
@@ -201,5 +203,27 @@ public class ContactsMockPackageManager extends MockPackageManager {
         PackageInfo packageInfo = getPackageInfo(packageName, 0);
         return packageInfo.applicationInfo != null
                 && ((packageInfo.applicationInfo.flags & ApplicationInfo.FLAG_STOPPED) != 0);
+    }
+
+    @Override
+    public PackageManager.Property getProperty(String propertyName, ComponentName component)
+            throws NameNotFoundException {
+        if (mPackages != null) {
+            for (PackageInfo pkg : mPackages) {
+                if (pkg.providers != null) {
+                    for (ProviderInfo prov : pkg.providers) {
+                        if (component.getPackageName().equals(prov.packageName)
+                                && component.getClassName().equals(prov.name)) {
+                            if (prov.metaData != null && prov.metaData.containsKey(propertyName)) {
+                                boolean val = prov.metaData.getBoolean(propertyName);
+                                return new PackageManager.Property(
+                                        propertyName, val, prov.packageName, prov.name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        throw new NameNotFoundException();
     }
 }
