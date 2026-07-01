@@ -66,7 +66,8 @@ public class PeopleCacheDbHelperTest {
                        p.capability AS "capability",
                        q.query_value AS "android:query-arg-selection-value",
                        q.query_type AS "android:query-arg-selection-type",
-                       q.package_name AS "package_name"
+                       q.package_name AS "package_name",
+                       q.last_updated AS "last_updated"
                 FROM person_queries q
                 LEFT JOIN person_query_results qr ON q._id = qr.query_id
                 LEFT JOIN persons p ON qr.person_id = p._id
@@ -77,7 +78,8 @@ public class PeopleCacheDbHelperTest {
                        p.capability AS "capability",
                        p.lookup_key AS "android:query-arg-selection-value",
                        'selection-type-lookup-key' AS "android:query-arg-selection-type",
-                       p.package_name AS "package_name"
+                       p.package_name AS "package_name",
+                       p.last_updated AS "last_updated"
                 FROM persons p\
                 """;
 
@@ -93,7 +95,8 @@ public class PeopleCacheDbHelperTest {
                        title AS "display_name",
                        group_lookup_key AS "android:query-arg-selection-value",
                        'selection-type-lookup-key' AS "android:query-arg-selection-type",
-                       package_name AS "package_name"
+                       package_name AS "package_name",
+                       last_updated AS "last_updated"
                 FROM groups\
                 """;
 

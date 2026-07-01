@@ -456,4 +456,98 @@ public class PeopleCacheAccessorTest {
             assertTrue(foundPhone);
         }
     }
+
+    @Test
+    public void testFilterUncoveredOrExpiredPersonQueryValues() {
+        long personId = mAccessor.upsertPerson("com.test", "lookup1", "photo1", "name1", 1);
+        mAccessor.upsertQueryEntryAndResult(
+                "com.test",
+                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                "12345",
+                Arrays.asList(personId));
+
+        List<String> candidateValues = Arrays.asList("12345", "67890");
+
+        // With large positive TTL, "12345" is covered and fresh, so only "67890" is uncovered.
+        List<String> uncovered =
+                mAccessor.filterUncoveredOrExpiredPersonQueryValues(
+                        "com.test",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        candidateValues,
+                        100000);
+        assertEquals(Arrays.asList("67890"), uncovered);
+
+        // With negative TTL (simulating expired cache), both are treated as uncovered/expired.
+        List<String> expired =
+                mAccessor.filterUncoveredOrExpiredPersonQueryValues(
+                        "com.test",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        candidateValues,
+                        -100000);
+        assertEquals(candidateValues, expired);
+    }
+
+    @Test
+    public void testFilterUncoveredOrExpiredGroupQueryValues() {
+        mAccessor.upsertGroup("com.test", "group1", "title1");
+
+        List<String> candidateValues = Arrays.asList("group1", "group2");
+
+        // With large positive TTL, "group1" is covered and fresh, so only "group2" is uncovered.
+        List<String> uncovered =
+                mAccessor.filterUncoveredOrExpiredGroupQueryValues(
+                        "com.test",
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        candidateValues,
+                        100000);
+        assertEquals(Arrays.asList("group2"), uncovered);
+
+        // With negative TTL (simulating expired cache), both are treated as uncovered/expired.
+        List<String> expired =
+                mAccessor.filterUncoveredOrExpiredGroupQueryValues(
+                        "com.test",
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        candidateValues,
+                        -100000);
+        assertEquals(candidateValues, expired);
+    }
+
+    @Test
+    public void testFilterUncoveredOrExpiredPersonQueryValues_differentPackages() {
+        long personId = mAccessor.upsertPerson("com.package.a", "lookup1", "photo1", "name1", 1);
+        mAccessor.upsertQueryEntryAndResult(
+                "com.package.a",
+                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                "12345",
+                Arrays.asList(personId));
+
+        List<String> candidateValues = Arrays.asList("12345");
+
+        // Querying with different package name -> should be uncovered
+        List<String> diffPackage =
+                mAccessor.filterUncoveredOrExpiredPersonQueryValues(
+                        "com.package.b",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        candidateValues,
+                        100000);
+        assertEquals(candidateValues, diffPackage);
+
+        // Querying with different query type -> should be uncovered
+        List<String> diffType =
+                mAccessor.filterUncoveredOrExpiredPersonQueryValues(
+                        "com.package.a",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
+                        candidateValues,
+                        100000);
+        assertEquals(candidateValues, diffType);
+
+        // Querying with same package and type -> should be covered (returns empty list)
+        List<String> samePackageAndType =
+                mAccessor.filterUncoveredOrExpiredPersonQueryValues(
+                        "com.package.a",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        candidateValues,
+                        100000);
+        assertTrue(samePackageAndType.isEmpty());
+    }
 }

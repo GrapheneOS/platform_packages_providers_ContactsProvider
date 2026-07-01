@@ -90,9 +90,9 @@ public class PeopleProvider extends ContentProvider {
 
         // Create dependencies for the delegate
         PeopleDirectoryManager directoryManager = new PeopleDirectoryManager(context);
-        PeopleCacheRepository prefetchDb = PeopleCacheRepository.getInstance(context);
+        PeopleCacheRepository cacheRepository = PeopleCacheRepository.getInstance(context);
         SinglePeopleDirectoryQuerier singleDirectoryQuerier =
-                new SinglePeopleDirectoryQuerier(context, prefetchDb);
+                new SinglePeopleDirectoryQuerier(context, cacheRepository);
         NotificationDependencyManager notificationDependencyManager =
                 new NotificationDependencyManager(context.getContentResolver());
         CallLogsReader callLogsReader = new CallLogsReader(context.getContentResolver());
@@ -100,11 +100,18 @@ public class PeopleProvider extends ContentProvider {
 
         PeopleDirectoryPrefetcher prefetcher =
                 new PeopleDirectoryPrefetcher(
-                        context, singleDirectoryQuerier, callLogsReader, contactsReader);
+                        context,
+                        singleDirectoryQuerier,
+                        callLogsReader,
+                        contactsReader,
+                        cacheRepository);
 
         PeopleDirectoryQueryDispatcher queryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mQueryExecutor, mCancellationTimeoutExecutor, singleDirectoryQuerier, notificationDependencyManager);
+                        mQueryExecutor,
+                        mCancellationTimeoutExecutor,
+                        singleDirectoryQuerier,
+                        notificationDependencyManager);
 
         Supplier<PrefetchingQueue> prefetchingQueueSupplier =
                 () ->
@@ -130,7 +137,7 @@ public class PeopleProvider extends ContentProvider {
                         directoryManager,
                         singleDirectoryQuerier,
                         notificationDependencyManager,
-                        prefetchDb,
+                        cacheRepository,
                         prefetcher,
                         queryDispatcher,
                         prefetchingQueueSupplier,
@@ -158,7 +165,8 @@ public class PeopleProvider extends ContentProvider {
             if (mQueryExecutor != null && !mQueryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
                 mQueryExecutor.shutdownNow();
             }
-            if (mCancellationTimeoutExecutor != null && !mCancellationTimeoutExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
+            if (mCancellationTimeoutExecutor != null
+                    && !mCancellationTimeoutExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
                 mCancellationTimeoutExecutor.shutdownNow();
             }
             if (mDirectoryExecutor != null

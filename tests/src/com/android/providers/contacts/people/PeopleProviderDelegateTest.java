@@ -113,7 +113,7 @@ public class PeopleProviderDelegateTest {
     private BroadcastReceiver mPackageChangeReceiver;
 
     private PeopleDirectoryManager mDirectoryManager;
-    private PeopleCacheRepository mPrefetchDb;
+    private PeopleCacheRepository mCacheRepository;
     private SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private NotificationDependencyManager mNotificationDependencyManager;
     @Mock private ActivityManager mMockActivityManager;
@@ -165,8 +165,8 @@ public class PeopleProviderDelegateTest {
         mContext = createIsolatedContext(targetContext);
 
         mDirectoryManager = new PeopleDirectoryManager(mContext);
-        mPrefetchDb = PeopleCacheRepository.getInstance(mContext);
-        mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mPrefetchDb);
+        mCacheRepository = PeopleCacheRepository.getInstance(mContext);
+        mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mCacheRepository);
         when(mMockNotificationDependencyManager.generateNotificationUri())
                 .thenAnswer(
                         invocation ->
@@ -194,7 +194,11 @@ public class PeopleProviderDelegateTest {
 
         mPrefetcher =
                 new PeopleDirectoryPrefetcher(
-                        mContext, mSingleDirectoryQuerier, callLogsReader, contactsReader);
+                        mContext,
+                        mSingleDirectoryQuerier,
+                        callLogsReader,
+                        contactsReader,
+                        mCacheRepository);
         mQueryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
                         mQueryExecutor,
@@ -222,7 +226,7 @@ public class PeopleProviderDelegateTest {
                         mDirectoryManager,
                         mSingleDirectoryQuerier,
                         mNotificationDependencyManager,
-                        mPrefetchDb,
+                        mCacheRepository,
                         mPrefetcher,
                         mQueryDispatcher,
                         () -> mPrefetchingQueue,
