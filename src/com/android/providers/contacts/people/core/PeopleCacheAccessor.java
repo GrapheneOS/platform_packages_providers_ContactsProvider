@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Accessor for the caching layer of People Directory query results.
@@ -431,6 +432,118 @@ public class PeopleCacheAccessor {
         // Evict from groups
         db.delete(
                 GroupEntry.TABLE_NAME, GroupEntry.COLUMN_NAME_LAST_UPDATED + " < ?", selectionArgs);
+    }
+
+    /**
+     * Filters the given person query values to return only those that are not covered in the cache
+     * or whose cache entry is older than {@code ttlMillis}.
+     *
+     * @param packageName The directory provider package name.
+     * @param queryType The query selection type.
+     * @param candidateValues The candidate query values.
+     * @param ttlMillis The TTL in milliseconds.
+     * @return A subset of {@code candidateValues} containing only those that are uncovered or
+     *     expired.
+     */
+    @NeededForTesting
+    public @NonNull List<String> filterUncoveredOrExpiredPersonQueryValues(
+            @NonNull String packageName,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis) {
+        return filterUncoveredOrExpiredQueryValues(
+                packageName,
+                queryType,
+                candidateValues,
+                ttlMillis,
+                PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME,
+                PersonEntry.COLUMN_NAME_LAST_UPDATED);
+    }
+
+    /**
+     * Filters the given group query values to return only those that are not covered in the cache
+     * or whose cache entry is older than {@code ttlMillis}.
+     *
+     * @param packageName The directory provider package name.
+     * @param queryType The query selection type.
+     * @param candidateValues The candidate query values.
+     * @param ttlMillis The TTL in milliseconds.
+     * @return A subset of {@code candidateValues} containing only those that are uncovered or
+     *     expired.
+     */
+    @NeededForTesting
+    public @NonNull List<String> filterUncoveredOrExpiredGroupQueryValues(
+            @NonNull String packageName,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis) {
+        return filterUncoveredOrExpiredQueryValues(
+                packageName,
+                queryType,
+                candidateValues,
+                ttlMillis,
+                PeopleCacheDbHelper.GROUP_CACHE_VIEW_NAME,
+                GroupEntry.COLUMN_NAME_LAST_UPDATED);
+    }
+
+    private @NonNull List<String> filterUncoveredOrExpiredQueryValues(
+            @NonNull String packageName,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis,
+            @NonNull String viewName,
+            @NonNull String lastUpdatedColumn) {
+        if (candidateValues.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Set<String> covered = new HashSet<>();
+        SQLiteDatabase db = mDbHelper.getReadableDatabase();
+        long minLastUpdated = System.currentTimeMillis() - ttlMillis;
+        int batchSize = SQLITE_MAX_PARAMS - 3;
+        for (int i = 0; i < candidateValues.size(); i += batchSize) {
+            List<String> subList =
+                    candidateValues.subList(i, Math.min(i + batchSize, candidateValues.size()));
+            String placeholders = String.join(",", Collections.nCopies(subList.size(), "?"));
+            String selection =
+                    "\""
+                            + PeopleContract.Directory.PACKAGE_NAME
+                            + "\" = ? AND \""
+                            + PeopleContract.QUERY_ARG_SELECTION_TYPE
+                            + "\" = ? AND \""
+                            + lastUpdatedColumn
+                            + "\" >= ? AND \""
+                            + PeopleContract.QUERY_ARG_SELECTION_VALUE
+                            + "\" IN ("
+                            + placeholders
+                            + ")";
+            String[] selectionArgs =
+                    Stream.concat(
+                                    Stream.of(
+                                            packageName, queryType, String.valueOf(minLastUpdated)),
+                                    subList.stream())
+                            .toArray(String[]::new);
+            try (Cursor cursor =
+                    db.query(
+                            viewName,
+                            new String[] {"\"" + PeopleContract.QUERY_ARG_SELECTION_VALUE + "\""},
+                            selection,
+                            selectionArgs,
+                            null,
+                            null,
+                            null)) {
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        String val = cursor.getString(0);
+                        if (val != null) {
+                            covered.add(val);
+                        }
+                    }
+                }
+            }
+        }
+        return candidateValues.stream()
+                .filter(val -> !covered.contains(val))
+                .collect(Collectors.toList());
     }
 
     /**

@@ -35,6 +35,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.Arrays;
+import java.util.List;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -418,5 +419,56 @@ public class PeopleCacheRepositoryTest {
                                 Arrays.asList("group1"))))) {
             assertNull(c);
         }
+    }
+
+    @Test
+    public void testFilterUncoveredOrExpiredPersonQueryValues() {
+        String packageName = "com.test.package";
+        String[] projection = {
+            PeopleContract.Persons.LOOKUP_KEY,
+            PeopleContract.Persons.PHOTO_URI,
+            PeopleContract.Persons.DISPLAY_NAME,
+            PeopleContract.Persons.CAPABILITY,
+            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+            PeopleContract.QUERY_ARG_SELECTION_VALUE
+        };
+        MatrixCursor cursor = new MatrixCursor(projection);
+        cursor.addRow(
+                new Object[] {
+                    "lookup1",
+                    "photo1",
+                    "name1",
+                    1,
+                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                    "12345"
+                });
+        mPeopleDb.cachePersonsQueryResult(packageName, cursor);
+
+        List<String> uncovered =
+                mPeopleDb.filterUncoveredOrExpiredPersonQueryValues(
+                        packageName,
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        Arrays.asList("12345", "67890"),
+                        100000);
+        assertEquals(Arrays.asList("67890"), uncovered);
+    }
+
+    @Test
+    public void testFilterUncoveredOrExpiredGroupQueryValues() {
+        String packageName = "com.test.package";
+        String[] projection = {
+            PeopleContract.Groups.LOOKUP_KEY, PeopleContract.Groups.DISPLAY_NAME
+        };
+        MatrixCursor cursor = new MatrixCursor(projection);
+        cursor.addRow(new Object[] {"group1", "title1"});
+        mPeopleDb.cacheGroupsQueryResult(packageName, cursor);
+
+        List<String> uncovered =
+                mPeopleDb.filterUncoveredOrExpiredGroupQueryValues(
+                        packageName,
+                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        Arrays.asList("group1", "group2"),
+                        100000);
+        assertEquals(Arrays.asList("group2"), uncovered);
     }
 }

@@ -23,6 +23,7 @@ import android.os.Bundle;
 import android.provider.PeopleContract;
 import android.util.Log;
 
+import com.android.providers.contacts.people.core.PeopleCacheRepository;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.util.NeededForTesting;
@@ -40,27 +41,32 @@ import java.util.List;
 public class PeopleDirectoryPrefetcher {
     private static final String TAG = "PeopleDirectoryPrefetch";
     private static final int CHUNK_SIZE = 200;
+    private static final long CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000L; // 30 days
 
     private final Context mContext;
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final CallLogsReader mCallLogReader;
     private final ContactsReader mContactsReader;
+    private final PeopleCacheRepository mCacheRepository;
 
     /**
      * @param context The application context.
      * @param singleDirectoryQuerier Querier for executing directory refresh queries.
      * @param callLogReader Reader for identifying lookup keys from recent call logs.
      * @param contactsReader Reader for identifying phones and emails from local contacts.
+     * @param cacheRepository Repository for checking cache coverage and managing entries.
      */
     public PeopleDirectoryPrefetcher(
             @NonNull Context context,
             @NonNull SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             @NonNull CallLogsReader callLogReader,
-            @NonNull ContactsReader contactsReader) {
+            @NonNull ContactsReader contactsReader,
+            @NonNull PeopleCacheRepository cacheRepository) {
         mContext = context;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mCallLogReader = callLogReader;
         mContactsReader = contactsReader;
+        mCacheRepository = cacheRepository;
     }
 
     /**
@@ -84,6 +90,9 @@ public class PeopleDirectoryPrefetcher {
                         List<String> personKeys = new ArrayList<>();
                         List<String> groupKeys = new ArrayList<>();
                         for (CallLogsReader.LookupItem item : chunk) {
+                            if (!directory.packageName.equals(item.packageName())) {
+                                continue;
+                            }
                             if (item.type() == CallLogsReader.LookupType.PERSON) {
                                 personKeys.add(item.lookupKey());
                             } else if (item.type() == CallLogsReader.LookupType.GROUP) {
@@ -91,34 +100,60 @@ public class PeopleDirectoryPrefetcher {
                             }
                         }
                         if (!personKeys.isEmpty()) {
+                            List<String> filteredPersons =
+                                    mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+                                            directory.packageName,
+                                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                            personKeys,
+                                            CACHE_TTL_MS);
                             prefetchPersons(
                                     directory,
                                     PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                    personKeys);
+                                    filteredPersons);
                         }
                         if (!groupKeys.isEmpty()) {
+                            List<String> filteredGroups =
+                                    mCacheRepository.filterUncoveredOrExpiredGroupQueryValues(
+                                            directory.packageName,
+                                            PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                            groupKeys,
+                                            CACHE_TTL_MS);
                             prefetchGroups(
                                     directory,
                                     PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                    groupKeys);
+                                    filteredGroups);
                         }
                     });
 
             mContactsReader.readPhones(
                     CHUNK_SIZE,
-                    chunk ->
-                            prefetchPersons(
-                                    directory,
-                                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
-                                    chunk));
+                    chunk -> {
+                        List<String> filtered =
+                                mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+                                        directory.packageName,
+                                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                        chunk,
+                                        CACHE_TTL_MS);
+                        prefetchPersons(
+                                directory,
+                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                filtered);
+                    });
 
             mContactsReader.readEmails(
                     CHUNK_SIZE,
-                    chunk ->
-                            prefetchPersons(
-                                    directory,
-                                    PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
-                                    chunk));
+                    chunk -> {
+                        List<String> filtered =
+                                mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+                                        directory.packageName,
+                                        PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
+                                        chunk,
+                                        CACHE_TTL_MS);
+                        prefetchPersons(
+                                directory,
+                                PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
+                                filtered);
+                    });
         } catch (RuntimeException e) {
             Log.e(TAG, "Aborting prefetch for " + packageName, e);
         }
