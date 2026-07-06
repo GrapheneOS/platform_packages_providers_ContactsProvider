@@ -18,6 +18,7 @@ package com.android.providers.contacts.util;
 import static android.Manifest.permission.MANAGE_CONTACTS_PICKER_SESSION;
 
 import android.Manifest;
+import android.app.AppOpsManager;
 import android.content.Context;
 import android.content.PermissionChecker;
 import android.content.pm.PackageManager;
@@ -118,26 +119,6 @@ public class ContactsPermissions {
         if (!ok) {
             throw new SecurityException(String.format("The caller must have the %s permission.",
                     permission));
-        }
-    }
-
-    /**
-     * Returns true if the caller has either READ_CONTACTS or WRITE_CONTACTS permission (or
-     * MANAGE_CONTACTS if the manage contacts fallback flag is enabled).
-     */
-    public static boolean hasCallingOrSelfReadOrWritePermission(Context context) {
-        return hasCallerOrSelfPermission(context, Manifest.permission.READ_CONTACTS)
-                || hasCallerOrSelfPermission(context, Manifest.permission.WRITE_CONTACTS);
-    }
-
-    /**
-     * Enforces that the caller has either READ_CONTACTS or WRITE_CONTACTS permission (or
-     * MANAGE_CONTACTS if the manage contacts fallback flag is enabled).
-     */
-    public static void enforceCallingOrSelfReadOrWritePermission(Context context) {
-        if (!hasCallingOrSelfReadOrWritePermission(context)) {
-            throw new SecurityException(
-                    "The caller must have either READ_CONTACTS or WRITE_CONTACTS permission.");
         }
     }
 
