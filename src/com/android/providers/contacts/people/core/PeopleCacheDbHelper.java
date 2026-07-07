@@ -30,7 +30,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 @NeededForTesting
 public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
-    public static final int DATABASE_VERSION = 1;
+    public static final int DATABASE_VERSION = 2;
     public static final String DATABASE_NAME = "people_cache.db";
     public static final String PERSON_CACHE_VIEW_NAME = "person_cache_view";
     public static final String GROUP_CACHE_VIEW_NAME = "group_cache_view";
@@ -197,6 +197,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                    p.%s AS "%s",
                    q.%s AS "%s",
                    q.%s AS "%s",
+                   q.%s AS "%s",
                    q.%s AS "%s"
             FROM %s q
             LEFT JOIN %s qr ON q.%s = qr.%s
@@ -208,6 +209,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                    p.%s AS "%s",
                    p.%s AS "%s",
                    '%s' AS "%s",
+                   p.%s AS "%s",
                    p.%s AS "%s"
             FROM %s p\
             """
@@ -228,6 +230,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             PeopleContract.QUERY_ARG_SELECTION_TYPE,
                             PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME,
                             PeopleContract.Directory.PACKAGE_NAME,
+                            PersonQueryEntry.COLUMN_NAME_LAST_UPDATED,
+                            PersonQueryEntry.COLUMN_NAME_LAST_UPDATED,
                             // Branch 1: FROM
                             PersonQueryEntry.TABLE_NAME,
                             PersonQueryResultEntry.TABLE_NAME,
@@ -252,6 +256,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             PeopleContract.QUERY_ARG_SELECTION_TYPE,
                             PersonEntry.COLUMN_NAME_PACKAGE_NAME,
                             PeopleContract.Directory.PACKAGE_NAME,
+                            PersonEntry.COLUMN_NAME_LAST_UPDATED,
+                            PersonEntry.COLUMN_NAME_LAST_UPDATED,
                             // Branch 2: FROM
                             PersonEntry.TABLE_NAME);
 
@@ -263,6 +269,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                    %s AS "%s",
                    %s AS "%s",
                    '%s' AS "%s",
+                   %s AS "%s",
                    %s AS "%s"
             FROM %s\
             """
@@ -279,6 +286,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             PeopleContract.QUERY_ARG_SELECTION_TYPE,
                             GroupEntry.COLUMN_NAME_PACKAGE_NAME,
                             PeopleContract.Directory.PACKAGE_NAME,
+                            GroupEntry.COLUMN_NAME_LAST_UPDATED,
+                            GroupEntry.COLUMN_NAME_LAST_UPDATED,
                             // FROM
                             GroupEntry.TABLE_NAME);
 
@@ -305,6 +314,12 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(@NonNull SQLiteDatabase db, int oldVersion, int newVersion) {
-        // No-op because this is the first version of the database.
+        db.execSQL("DROP VIEW IF EXISTS " + PERSON_CACHE_VIEW_NAME);
+        db.execSQL("DROP VIEW IF EXISTS " + GROUP_CACHE_VIEW_NAME);
+        db.execSQL("DROP TABLE IF EXISTS " + PersonQueryResultEntry.TABLE_NAME);
+        db.execSQL("DROP TABLE IF EXISTS " + PersonQueryEntry.TABLE_NAME);
+        db.execSQL("DROP TABLE IF EXISTS " + GroupEntry.TABLE_NAME);
+        db.execSQL("DROP TABLE IF EXISTS " + PersonEntry.TABLE_NAME);
+        onCreate(db);
     }
 }

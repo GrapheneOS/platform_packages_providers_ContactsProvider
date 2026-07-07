@@ -295,6 +295,48 @@ public class PeopleCacheRepository {
     }
 
     /**
+     * Filters candidate person values against the local SQLite cache to return only those that are
+     * not covered or whose cache record is older than {@code ttlMillis}.
+     *
+     * @param packageName The directory provider package name.
+     * @param queryType The query selection type.
+     * @param candidateValues The candidate query values.
+     * @param ttlMillis The TTL in milliseconds.
+     * @return A subset of {@code candidateValues} containing only those that are uncovered or
+     *     expired.
+     */
+    @NeededForTesting
+    public @NonNull List<String> filterUncoveredOrExpiredPersonQueryValues(
+            @NonNull String packageName,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis) {
+        return mAccessor.filterUncoveredOrExpiredPersonQueryValues(
+                packageName, queryType, candidateValues, ttlMillis);
+    }
+
+    /**
+     * Filters candidate group values against the local SQLite cache to return only those that are
+     * not covered or whose cache record is older than {@code ttlMillis}.
+     *
+     * @param packageName The directory provider package name.
+     * @param queryType The query selection type.
+     * @param candidateValues The candidate query values.
+     * @param ttlMillis The TTL in milliseconds.
+     * @return A subset of {@code candidateValues} containing only those that are uncovered or
+     *     expired.
+     */
+    @NeededForTesting
+    public @NonNull List<String> filterUncoveredOrExpiredGroupQueryValues(
+            @NonNull String packageName,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis) {
+        return mAccessor.filterUncoveredOrExpiredGroupQueryValues(
+                packageName, queryType, candidateValues, ttlMillis);
+    }
+
+    /**
      * Evicts person records and query mappings from the cache based on the specified query.
      *
      * @param packageName The package name associated with the cache entry. Must be non-null.
