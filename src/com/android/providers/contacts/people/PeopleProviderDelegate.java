@@ -47,6 +47,7 @@ import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
+import com.android.providers.contacts.people.prefetch.PeopleChangeObserver;
 import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
 import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import com.android.providers.contacts.util.ContactsPermissions;
@@ -74,6 +75,7 @@ public class PeopleProviderDelegate {
     private PrefetchingQueue mPrefetchingQueue;
 
     private BroadcastReceiver mPackageChangeReceiver;
+    private PeopleChangeObserver mChangeObserver;
 
     /**
      * Constructor for PeopleProviderDelegate. All major dependencies are passed in to allow full
@@ -113,6 +115,9 @@ public class PeopleProviderDelegate {
         }
         discoverDirectories();
         registerPackageChangeReceiver();
+        mChangeObserver =
+                new PeopleChangeObserver(mContext, mDirectoryManager, this::getPrefetchingQueue);
+        mChangeObserver.startObserving();
         return true;
     }
 
@@ -157,6 +162,10 @@ public class PeopleProviderDelegate {
     }
 
     public void shutdown() {
+        if (mChangeObserver != null) {
+            mChangeObserver.shutdown();
+            mChangeObserver = null;
+        }
         if (mPrefetchingQueue != null) {
             mPrefetchingQueue.shutdown();
         }
