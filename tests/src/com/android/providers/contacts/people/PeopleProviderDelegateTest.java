@@ -69,7 +69,7 @@ import android.test.mock.MockContentResolver;
 import android.test.mock.MockContext;
 import android.test.mock.MockPackageManager;
 import android.test.mock.MockContentProvider;
-import androidx.test.InstrumentationRegistry;
+import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 import com.android.providers.contacts.util.ContactsPermissions;
@@ -159,7 +159,7 @@ public class PeopleProviderDelegateTest {
         PeopleCacheRepository.resetInstance();
         MockitoAnnotations.openMocks(this);
         mockPermissionCheckerManager();
-        Context targetContext = InstrumentationRegistry.getTargetContext();
+        Context targetContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
         mResolver = new MockContentResolver();
         mPackageManager = new FakePackageManager();
 
@@ -601,6 +601,17 @@ public class PeopleProviderDelegateTest {
                         PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
                         PendingIntent.class);
         assertThat(pendingIntent).isNotNull();
+        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                .adoptShellPermissionIdentity("android.permission.GET_INTENT_SENDER_INTENT");
+        try {
+            Intent intent = pendingIntent.getIntent();
+            assertThat(intent).isNotNull();
+            assertThat(intent.getParcelableExtra(Intent.EXTRA_REFERRER, Uri.class))
+                    .isEqualTo(Uri.parse("android-app://com.example.client"));
+        } finally {
+            InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                    .dropShellPermissionIdentity();
+        }
     }
 
     @Test
@@ -633,6 +644,17 @@ public class PeopleProviderDelegateTest {
                         PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
                         PendingIntent.class);
         assertThat(pendingIntent).isNotNull();
+        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                .adoptShellPermissionIdentity("android.permission.GET_INTENT_SENDER_INTENT");
+        try {
+            Intent intent = pendingIntent.getIntent();
+            assertThat(intent).isNotNull();
+            assertThat(intent.getParcelableExtra(Intent.EXTRA_REFERRER, Uri.class))
+                    .isEqualTo(Uri.parse("android-app://com.example.client"));
+        } finally {
+            InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                    .dropShellPermissionIdentity();
+        }
     }
 
     @Test

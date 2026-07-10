@@ -329,6 +329,7 @@ public class PeopleProviderDelegate {
         intent.setPackage(targetPackage);
         intent.putExtra(PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE, interactionType);
         intent.putExtra(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+        intent.putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://" + callingPackage));
 
         // Verify that the target app can accept the Intent
         List<ResolveInfo> resolveInfos =
