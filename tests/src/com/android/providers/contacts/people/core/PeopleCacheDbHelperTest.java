@@ -15,9 +15,7 @@
  */
 package com.android.providers.contacts.people.core;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
+import static com.google.common.truth.Truth.assertThat;
 
 import android.content.Context;
 import android.database.Cursor;
@@ -80,10 +78,10 @@ public class PeopleCacheDbHelperTest {
                        'selection-type-lookup-key' AS "android:query-arg-selection-type",
                        p.package_name AS "package_name",
                        p.last_updated AS "last_updated"
-                FROM persons p\
+                FROM persons p
                 """;
 
-        assertEquals(expected, PeopleCacheDbHelper.SQL_CREATE_PERSON_CACHE_VIEW);
+        assertThat(PeopleCacheDbHelper.SQL_CREATE_PERSON_CACHE_VIEW).isEqualTo(expected);
     }
 
     @Test
@@ -91,38 +89,45 @@ public class PeopleCacheDbHelperTest {
         String expected =
                 """
                 CREATE VIEW group_cache_view AS
-                SELECT group_lookup_key AS "lookup_key",
-                       title AS "display_name",
-                       group_lookup_key AS "android:query-arg-selection-value",
+                SELECT g.group_lookup_key AS "lookup_key",
+                       g.title AS "display_name",
+                       q.query_value AS "android:query-arg-selection-value",
+                       q.query_type AS "android:query-arg-selection-type",
+                       q.package_name AS "package_name",
+                       q.last_updated AS "last_updated"
+                FROM group_queries q
+                LEFT JOIN groups g ON q.package_name = g.package_name
+                        AND q.query_value = g.group_lookup_key
+                WHERE g.group_lookup_key IS NULL OR q.query_type != 'selection-type-lookup-key'
+                UNION ALL
+                SELECT g.group_lookup_key AS "lookup_key",
+                       g.title AS "display_name",
+                       g.group_lookup_key AS "android:query-arg-selection-value",
                        'selection-type-lookup-key' AS "android:query-arg-selection-type",
-                       package_name AS "package_name",
-                       last_updated AS "last_updated"
-                FROM groups\
+                       g.package_name AS "package_name",
+                       g.last_updated AS "last_updated"
+                FROM groups g
                 """;
 
-        assertEquals(expected, PeopleCacheDbHelper.SQL_CREATE_GROUP_CACHE_VIEW);
+        assertThat(PeopleCacheDbHelper.SQL_CREATE_GROUP_CACHE_VIEW).isEqualTo(expected);
     }
 
     @Test
     public void testViewsCreatedInDatabaseSuccessfully() {
         SQLiteDatabase db = mDbHelper.getWritableDatabase();
-        assertNotNull(db);
+        assertThat(db).isNotNull();
 
         // 1. Verify that the views exist in the schema from sqlite_master
         Set<String> views = new HashSet<>();
         try (Cursor cursor =
                 db.rawQuery("SELECT name FROM sqlite_master WHERE type='view'", null)) {
-            assertNotNull(cursor);
+            assertThat(cursor).isNotNull();
             while (cursor.moveToNext()) {
                 views.add(cursor.getString(0));
             }
         }
-        assertTrue(
-                "View " + PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME + " should be created",
-                views.contains(PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME));
-        assertTrue(
-                "View " + PeopleCacheDbHelper.GROUP_CACHE_VIEW_NAME + " should be created",
-                views.contains(PeopleCacheDbHelper.GROUP_CACHE_VIEW_NAME));
+        assertThat(views).contains(PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME);
+        assertThat(views).contains(PeopleCacheDbHelper.GROUP_CACHE_VIEW_NAME);
 
         // 2. Verify that both views are queryable and do not throw syntactical/schema/mapping
         // errors
@@ -135,8 +140,8 @@ public class PeopleCacheDbHelperTest {
                         null,
                         null,
                         null)) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount()); // No records yet, but schema is valid
+            assertThat(c).isNotNull();
+            assertThat(c.getCount()).isEqualTo(0); // No records yet, but schema is valid
         }
 
         try (Cursor c =
@@ -148,8 +153,8 @@ public class PeopleCacheDbHelperTest {
                         null,
                         null,
                         null)) {
-            assertNotNull(c);
-            assertEquals(0, c.getCount()); // No records yet, but schema is valid
+            assertThat(c).isNotNull();
+            assertThat(c.getCount()).isEqualTo(0); // No records yet, but schema is valid
         }
     }
 }

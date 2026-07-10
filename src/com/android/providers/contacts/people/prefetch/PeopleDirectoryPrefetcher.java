@@ -23,7 +23,7 @@ import android.os.Bundle;
 import android.provider.PeopleContract;
 import android.util.Log;
 
-import com.android.providers.contacts.people.core.PeopleCacheRepository;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.util.NeededForTesting;
@@ -47,26 +47,26 @@ public class PeopleDirectoryPrefetcher {
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final CallLogsReader mCallLogReader;
     private final ContactsReader mContactsReader;
-    private final PeopleCacheRepository mCacheRepository;
+    private final PeopleCacheDao mCacheDao;
 
     /**
      * @param context The application context.
      * @param singleDirectoryQuerier Querier for executing directory refresh queries.
      * @param callLogReader Reader for identifying lookup keys from recent call logs.
      * @param contactsReader Reader for identifying phones and emails from local contacts.
-     * @param cacheRepository Repository for checking cache coverage and managing entries.
+     * @param cacheDao DAO for checking cache coverage and managing entries.
      */
     public PeopleDirectoryPrefetcher(
             @NonNull Context context,
             @NonNull SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             @NonNull CallLogsReader callLogReader,
             @NonNull ContactsReader contactsReader,
-            @NonNull PeopleCacheRepository cacheRepository) {
+            @NonNull PeopleCacheDao cacheDao) {
         mContext = context;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mCallLogReader = callLogReader;
         mContactsReader = contactsReader;
-        mCacheRepository = cacheRepository;
+        mCacheDao = cacheDao;
     }
 
     /**
@@ -101,7 +101,7 @@ public class PeopleDirectoryPrefetcher {
                         }
                         if (!personKeys.isEmpty()) {
                             List<String> filteredPersons =
-                                    mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+                                    mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
                                             directory.packageName,
                                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
                                             personKeys,
@@ -113,7 +113,7 @@ public class PeopleDirectoryPrefetcher {
                         }
                         if (!groupKeys.isEmpty()) {
                             List<String> filteredGroups =
-                                    mCacheRepository.filterUncoveredOrExpiredGroupQueryValues(
+                                    mCacheDao.filterUncoveredOrExpiredGroupQueryValues(
                                             directory.packageName,
                                             PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
                                             groupKeys,
@@ -129,7 +129,7 @@ public class PeopleDirectoryPrefetcher {
                     CHUNK_SIZE,
                     chunk -> {
                         List<String> filtered =
-                                mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+                                mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
                                         directory.packageName,
                                         PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                                         chunk,
@@ -144,7 +144,7 @@ public class PeopleDirectoryPrefetcher {
                     CHUNK_SIZE,
                     chunk -> {
                         List<String> filtered =
-                                mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+                                mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
                                         directory.packageName,
                                         PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
                                         chunk,

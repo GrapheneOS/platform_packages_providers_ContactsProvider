@@ -18,7 +18,7 @@ package com.android.providers.contacts.people;
 import android.provider.PeopleContract;
 import com.android.providers.contacts.people.core.FakePeopleDirectory;
 import com.android.providers.contacts.people.core.PeopleCacheDbHelper;
-import com.android.providers.contacts.people.core.PeopleCacheRepository;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleModels;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
@@ -117,7 +117,7 @@ public class PeopleProviderDelegateTest {
     private int mPrefetchPushCount = 0;
 
     private PeopleDirectoryManager mDirectoryManager;
-    private PeopleCacheRepository mCacheRepository;
+    private PeopleCacheDao mCacheDao;
     private SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private NotificationDependencyManager mNotificationDependencyManager;
     @Mock private ActivityManager mMockActivityManager;
@@ -153,10 +153,10 @@ public class PeopleProviderDelegateTest {
 
     @Before
     public void setUp() throws Exception {
-        // TODO (b/461859503): create new PeopleCacheRepository instance for each test instead of
+        // TODO (b/461859503): create new PeopleCacheDao instance for each test instead of
         // resetting the singleton.
         ContactsPermissions.ALLOW_SELF_CALL = false;
-        PeopleCacheRepository.resetInstance();
+        PeopleCacheDao.resetInstance();
         MockitoAnnotations.openMocks(this);
         mockPermissionCheckerManager();
         Context targetContext = InstrumentationRegistry.getTargetContext();
@@ -169,8 +169,8 @@ public class PeopleProviderDelegateTest {
         mContext = createIsolatedContext(targetContext);
 
         mDirectoryManager = new PeopleDirectoryManager(mContext);
-        mCacheRepository = PeopleCacheRepository.getInstance(mContext);
-        mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mCacheRepository);
+        mCacheDao = PeopleCacheDao.getInstance(mContext);
+        mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mCacheDao);
         when(mMockNotificationDependencyManager.generateNotificationUri())
                 .thenAnswer(
                         invocation ->
@@ -202,7 +202,7 @@ public class PeopleProviderDelegateTest {
                         mSingleDirectoryQuerier,
                         callLogsReader,
                         contactsReader,
-                        mCacheRepository);
+                        mCacheDao);
         mQueryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
                         mQueryExecutor,
@@ -230,7 +230,7 @@ public class PeopleProviderDelegateTest {
                         mDirectoryManager,
                         mSingleDirectoryQuerier,
                         mNotificationDependencyManager,
-                        mCacheRepository,
+                        mCacheDao,
                         mPrefetcher,
                         mQueryDispatcher,
                         () -> mPrefetchingQueue,

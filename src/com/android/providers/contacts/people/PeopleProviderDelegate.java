@@ -39,7 +39,7 @@ import android.provider.PeopleContract;
 import java.util.function.Supplier;
 import android.util.Log;
 
-import com.android.providers.contacts.people.core.PeopleCacheRepository;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
@@ -65,7 +65,7 @@ public class PeopleProviderDelegate {
 
     private final Context mContext;
     private final PeopleDirectoryManager mDirectoryManager;
-    private final PeopleCacheRepository mPrefetchDb;
+    private final PeopleCacheDao mCacheDao;
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleDirectoryQueryDispatcher mQueryDispatcher;
@@ -86,7 +86,7 @@ public class PeopleProviderDelegate {
             @NonNull PeopleDirectoryManager directoryManager,
             @NonNull SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             @NonNull NotificationDependencyManager notificationDependencyManager,
-            @NonNull PeopleCacheRepository prefetchDb,
+            @NonNull PeopleCacheDao cacheDao,
             @NonNull PeopleDirectoryPrefetcher prefetcher,
             @NonNull PeopleDirectoryQueryDispatcher queryDispatcher,
             @NonNull Supplier<PrefetchingQueue> prefetchingQueueSupplier,
@@ -95,7 +95,7 @@ public class PeopleProviderDelegate {
         mDirectoryManager = directoryManager;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
-        mPrefetchDb = prefetchDb;
+        mCacheDao = cacheDao;
         mPrefetcher = prefetcher;
         mQueryDispatcher = queryDispatcher;
         mPrefetchingQueueSupplier = prefetchingQueueSupplier;
@@ -169,8 +169,8 @@ public class PeopleProviderDelegate {
         if (mPrefetchingQueue != null) {
             mPrefetchingQueue.shutdown();
         }
-        if (mPrefetchDb != null) {
-            mPrefetchDb.close();
+        if (mCacheDao != null) {
+            mCacheDao.close();
         }
         if (mPackageChangeReceiver != null) {
             mContext.unregisterReceiver(mPackageChangeReceiver);
