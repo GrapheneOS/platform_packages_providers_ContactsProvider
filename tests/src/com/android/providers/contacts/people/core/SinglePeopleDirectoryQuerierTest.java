@@ -17,16 +17,15 @@ package com.android.providers.contacts.people.core;
 
 import static com.google.common.truth.Truth.assertThat;
 
-import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.ProviderInfo;
-import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.CancellationSignal;
 import android.provider.PeopleContract;
 import android.test.mock.MockContentResolver;
+import android.test.mock.MockContext;
 
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -39,11 +38,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import android.content.ContentResolver;
-import android.content.ContentValues;
-import android.test.mock.MockContext;
+import java.util.Arrays;
+import java.util.Collections;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -51,7 +48,7 @@ public class SinglePeopleDirectoryQuerierTest {
 
     private Context mContext;
     private MockContentResolver mMockContentResolver;
-    private PeopleCacheRepository mPeopleDb;
+    private PeopleCacheDao mCacheDao;
     private SinglePeopleDirectoryQuerier mQuerier;
     private PeopleDirectoryInfo mDirectoryInfo;
     private FakePeopleDirectory mMockProvider;
@@ -87,9 +84,9 @@ public class SinglePeopleDirectoryQuerierTest {
                 };
 
         appContext.deleteDatabase(PeopleCacheDbHelper.DATABASE_NAME);
-        mPeopleDb = new PeopleCacheRepository(appContext);
+        mCacheDao = new PeopleCacheDao(appContext);
 
-        mQuerier = new SinglePeopleDirectoryQuerier(mContext, mPeopleDb);
+        mQuerier = new SinglePeopleDirectoryQuerier(mContext, mCacheDao);
 
         mDirectoryInfo = new PeopleDirectoryInfo(1L, "com.test.authority", "com.test.package");
     }
@@ -115,12 +112,18 @@ public class SinglePeopleDirectoryQuerierTest {
                     "123456",
                     PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
-        mPeopleDb.cachePersonsQueryResult(mDirectoryInfo.packageName, seedCursor);
+        QueryParam queryParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, List.of("123456"));
+        List<PeopleModels.Person> persons =
+                PeopleModels.cursorToPersons(
+                        seedCursor, mDirectoryInfo.packageName, mDirectoryInfo.authority);
+        mCacheDao.cachePersonsQueryResult(mDirectoryInfo.packageName, persons, List.of(queryParam));
 
         // Prepare query args
         Bundle queryArgs =
                 new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery(mDirectoryInfo.packageName, Arrays.asList("123456"))
+                        .addPhoneQuery(mDirectoryInfo.packageName, List.of("123456"))
                         .build();
 
         Uri uri = Uri.parse("content://com.test.authority/persons");
@@ -152,7 +155,7 @@ public class SinglePeopleDirectoryQuerierTest {
         // Prepare query args
         Bundle queryArgs =
                 new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery(mDirectoryInfo.packageName, Arrays.asList("123456"))
+                        .addPhoneQuery(mDirectoryInfo.packageName, List.of("123456"))
                         .build();
 
         Uri uri = Uri.parse("content://com.test.authority/persons");
@@ -202,7 +205,7 @@ public class SinglePeopleDirectoryQuerierTest {
         // Verify correct projection was used
         assertThat(mMockProvider.lastProjection)
                 .asList()
-                .containsExactlyElementsIn(Arrays.asList(projection))
+                .containsExactlyElementsIn(List.of(projection))
                 .inOrder();
 
         // Verify it was cached (next call should be cache hit)
@@ -224,9 +227,8 @@ public class SinglePeopleDirectoryQuerierTest {
         Bundle queryBundle = new Bundle();
         queryBundle.putString(PeopleContract.QUERY_ARG_SELECTION_TYPE, "unsupported_type");
         queryBundle.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"123"});
-        ArrayList<Bundle> queries = new ArrayList<>();
-        queries.add(queryBundle);
-        queryArgs.putParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, queries);
+        queryArgs.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(queryBundle)));
 
         Uri uri = Uri.parse("content://com.test.authority/persons");
 
@@ -253,11 +255,17 @@ public class SinglePeopleDirectoryQuerierTest {
                     "123456",
                     PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
-        mPeopleDb.cachePersonsQueryResult(mDirectoryInfo.packageName, seedCursor);
+        QueryParam queryParam =
+                new QueryParam(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, List.of("123456"));
+        List<PeopleModels.Person> persons =
+                PeopleModels.cursorToPersons(
+                        seedCursor, mDirectoryInfo.packageName, mDirectoryInfo.authority);
+        mCacheDao.cachePersonsQueryResult(mDirectoryInfo.packageName, persons, List.of(queryParam));
 
         Bundle queryArgs =
                 new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery(mDirectoryInfo.packageName, Arrays.asList("123456"))
+                        .addPhoneQuery(mDirectoryInfo.packageName, List.of("123456"))
                         .build();
 
         Uri uri = Uri.parse("content://com.test.authority/persons");

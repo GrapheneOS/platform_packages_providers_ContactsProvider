@@ -15,11 +15,10 @@
  */
 package com.android.providers.contacts.people.core;
 
+import android.annotation.NonNull;
 import android.content.Context;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
-import android.annotation.NonNull;
-import android.annotation.Nullable;
 import android.provider.BaseColumns;
 import android.provider.PeopleContract;
 
@@ -30,7 +29,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 @NeededForTesting
 public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
-    public static final int DATABASE_VERSION = 2;
+    public static final int DATABASE_VERSION = 3;
     public static final String DATABASE_NAME = "people_cache.db";
     public static final String PERSON_CACHE_VIEW_NAME = "person_cache_view";
     public static final String GROUP_CACHE_VIEW_NAME = "group_cache_view";
@@ -88,8 +87,19 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
         public static final String COLUMN_NAME_LAST_UPDATED = "last_updated";
     }
 
-    // No GroupQueryEntry class is needed, because currently group only supports query by group
-    // lookup key.
+    /**
+     * Schema definition for the "group_queries" table. This table stores metadata for queries
+     * performed against directory providers for groups.
+     */
+    @NeededForTesting
+    public static final class GroupQueryEntry implements BaseColumns {
+        public static final String TABLE_NAME = "group_queries";
+
+        public static final String COLUMN_NAME_PACKAGE_NAME = "package_name";
+        public static final String COLUMN_NAME_QUERY_TYPE = "query_type";
+        public static final String COLUMN_NAME_QUERY_VALUE = "query_value";
+        public static final String COLUMN_NAME_LAST_UPDATED = "last_updated";
+    }
 
     private static final String SQL_CREATE_PERSONS_TABLE =
             "CREATE TABLE "
@@ -135,6 +145,11 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                     + ")"
                     + ")";
 
+    /**
+     * Stores all person queries (phone, email, etc.), except for lookup key queries that have
+     * non-empty cache hits because they can be found from the {@link PersonEntry.TABLE_NAME}
+     * directly. This means empty cache hits for lookup key queries are still stored in this table.
+     */
     private static final String SQL_CREATE_PERSON_QUERIES_TABLE =
             "CREATE TABLE "
                     + PersonQueryEntry.TABLE_NAME
@@ -187,6 +202,34 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                     + ") ON DELETE CASCADE"
                     + ")";
 
+    /**
+     * Stores all group queries, except for lookup key queries that have non-empty cache hits
+     * because they can be found from the {@link GroupEntry.TABLE_NAME} directly. This means empty
+     * cache hits for lookup key queries are still stored in this table.
+     */
+    private static final String SQL_CREATE_GROUP_QUERIES_TABLE =
+            "CREATE TABLE "
+                    + GroupQueryEntry.TABLE_NAME
+                    + " ("
+                    + GroupQueryEntry._ID
+                    + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + GroupQueryEntry.COLUMN_NAME_PACKAGE_NAME
+                    + " TEXT NOT NULL, "
+                    + GroupQueryEntry.COLUMN_NAME_QUERY_TYPE
+                    + " TEXT NOT NULL, "
+                    + GroupQueryEntry.COLUMN_NAME_QUERY_VALUE
+                    + " TEXT NOT NULL, "
+                    + GroupQueryEntry.COLUMN_NAME_LAST_UPDATED
+                    + " INTEGER, "
+                    + "UNIQUE ("
+                    + GroupQueryEntry.COLUMN_NAME_PACKAGE_NAME
+                    + ", "
+                    + GroupQueryEntry.COLUMN_NAME_QUERY_TYPE
+                    + ", "
+                    + GroupQueryEntry.COLUMN_NAME_QUERY_VALUE
+                    + ")"
+                    + ")";
+
     @VisibleForTesting
     static final String SQL_CREATE_PERSON_CACHE_VIEW =
             """
@@ -211,7 +254,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                    '%s' AS "%s",
                    p.%s AS "%s",
                    p.%s AS "%s"
-            FROM %s p\
+            FROM %s p
             """
                     .formatted(
                             PERSON_CACHE_VIEW_NAME,
@@ -261,21 +304,54 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             // Branch 2: FROM
                             PersonEntry.TABLE_NAME);
 
-    @com.android.internal.annotations.VisibleForTesting
+    @VisibleForTesting
     static final String SQL_CREATE_GROUP_CACHE_VIEW =
             """
             CREATE VIEW %s AS
-            SELECT %s AS "%s",
-                   %s AS "%s",
-                   %s AS "%s",
+            SELECT g.%s AS "%s",
+                   g.%s AS "%s",
+                   q.%s AS "%s",
+                   q.%s AS "%s",
+                   q.%s AS "%s",
+                   q.%s AS "%s"
+            FROM %s q
+            LEFT JOIN %s g ON q.%s = g.%s
+                    AND q.%s = g.%s
+            WHERE g.%s IS NULL OR q.%s != '%s'
+            UNION ALL
+            SELECT g.%s AS "%s",
+                   g.%s AS "%s",
+                   g.%s AS "%s",
                    '%s' AS "%s",
-                   %s AS "%s",
-                   %s AS "%s"
-            FROM %s\
+                   g.%s AS "%s",
+                   g.%s AS "%s"
+            FROM %s g
             """
                     .formatted(
                             GROUP_CACHE_VIEW_NAME,
-                            // SELECT
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            PeopleContract.Groups.LOOKUP_KEY,
+                            GroupEntry.COLUMN_NAME_TITLE,
+                            PeopleContract.Groups.DISPLAY_NAME,
+                            GroupQueryEntry.COLUMN_NAME_QUERY_VALUE,
+                            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                            GroupQueryEntry.COLUMN_NAME_QUERY_TYPE,
+                            PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                            GroupQueryEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PeopleContract.Directory.PACKAGE_NAME,
+                            GroupQueryEntry.COLUMN_NAME_LAST_UPDATED,
+                            GroupQueryEntry.COLUMN_NAME_LAST_UPDATED,
+                            GroupQueryEntry.TABLE_NAME,
+                            GroupEntry.TABLE_NAME,
+                            GroupQueryEntry.COLUMN_NAME_PACKAGE_NAME,
+                            GroupEntry.COLUMN_NAME_PACKAGE_NAME,
+                            GroupQueryEntry.COLUMN_NAME_QUERY_VALUE,
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            // WHERE clause:
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            GroupQueryEntry.COLUMN_NAME_QUERY_TYPE,
+                            PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            // Bottom half:
                             GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
                             PeopleContract.Groups.LOOKUP_KEY,
                             GroupEntry.COLUMN_NAME_TITLE,
@@ -294,6 +370,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
     @NeededForTesting
     public PeopleCacheDbHelper(@NonNull Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
+        setWriteAheadLoggingEnabled(true);
     }
 
     @Override
@@ -308,6 +385,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_CREATE_GROUPS_TABLE);
         db.execSQL(SQL_CREATE_PERSON_QUERIES_TABLE);
         db.execSQL(SQL_CREATE_PERSON_QUERY_RESULTS_TABLE);
+        db.execSQL(SQL_CREATE_GROUP_QUERIES_TABLE);
         db.execSQL(SQL_CREATE_PERSON_CACHE_VIEW);
         db.execSQL(SQL_CREATE_GROUP_CACHE_VIEW);
     }
@@ -318,6 +396,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
         db.execSQL("DROP VIEW IF EXISTS " + GROUP_CACHE_VIEW_NAME);
         db.execSQL("DROP TABLE IF EXISTS " + PersonQueryResultEntry.TABLE_NAME);
         db.execSQL("DROP TABLE IF EXISTS " + PersonQueryEntry.TABLE_NAME);
+        db.execSQL("DROP TABLE IF EXISTS " + GroupQueryEntry.TABLE_NAME);
         db.execSQL("DROP TABLE IF EXISTS " + GroupEntry.TABLE_NAME);
         db.execSQL("DROP TABLE IF EXISTS " + PersonEntry.TABLE_NAME);
         onCreate(db);

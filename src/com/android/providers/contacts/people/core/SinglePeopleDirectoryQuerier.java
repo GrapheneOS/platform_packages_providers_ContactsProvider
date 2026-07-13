@@ -18,22 +18,22 @@ package com.android.providers.contacts.people.core;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
-
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.util.Log;
 import android.provider.PeopleContract;
+import android.util.Log;
+
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
-import com.android.providers.contacts.people.core.PeopleCacheRepository;
-import java.util.Arrays;
-import java.util.ArrayList;
-import java.util.List;
 import com.android.providers.contacts.util.NeededForTesting;
-import java.util.Collections;
+
 import com.google.common.collect.ImmutableList;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Handles querying a single People Directory, fulfilling the contract defined by PeopleContract.
@@ -49,19 +49,32 @@ public class SinglePeopleDirectoryQuerier {
     private enum QueryType {
         PERSON(PeopleModels.PERSON_PROJECTION) {
             @Override
-            Cursor getFromCache(
-                    PeopleCacheRepository repo, String pkg, List<QueryParam> queryParams) {
-                return repo.getPersonsFromCache(pkg, queryParams);
+            PeopleModels.PeopleQueryResult getFromCache(
+                    PeopleCacheDao dao,
+                    String pkg,
+                    String authority,
+                    List<QueryParam> queryParams) {
+                return dao.getPersonsFromCache(pkg, authority, queryParams)
+                        .map(PeopleModels.PersonQueryResult::new)
+                        .orElse(null);
             }
 
             @Override
-            void cacheResult(PeopleCacheRepository repo, String pkg, Cursor cursor) {
-                repo.cachePersonsQueryResult(pkg, cursor);
+            PeopleModels.PeopleQueryResult cacheResult(
+                    PeopleCacheDao dao,
+                    String pkg,
+                    String authority,
+                    Cursor cursor,
+                    List<QueryParam> queryParams) {
+                List<PeopleModels.Person> persons =
+                        PeopleModels.cursorToPersons(cursor, pkg, authority);
+                dao.cachePersonsQueryResult(pkg, persons, queryParams);
+                return new PeopleModels.PersonQueryResult(persons);
             }
 
             @Override
-            void evict(PeopleCacheRepository repo, String pkg, String type, List<String> values) {
-                repo.evictPersons(pkg, type, values);
+            void evict(PeopleCacheDao dao, String pkg, String type, List<String> values) {
+                dao.evictPersons(pkg, type, values);
             }
 
             @Override
@@ -74,19 +87,32 @@ public class SinglePeopleDirectoryQuerier {
         },
         GROUP(PeopleModels.GROUP_PROJECTION) {
             @Override
-            Cursor getFromCache(
-                    PeopleCacheRepository repo, String pkg, List<QueryParam> queryParams) {
-                return repo.getGroupsFromCache(pkg, queryParams);
+            PeopleModels.PeopleQueryResult getFromCache(
+                    PeopleCacheDao dao,
+                    String pkg,
+                    String authority,
+                    List<QueryParam> queryParams) {
+                return dao.getGroupsFromCache(pkg, authority, queryParams)
+                        .map(PeopleModels.GroupQueryResult::new)
+                        .orElse(null);
             }
 
             @Override
-            void cacheResult(PeopleCacheRepository repo, String pkg, Cursor cursor) {
-                repo.cacheGroupsQueryResult(pkg, cursor);
+            PeopleModels.PeopleQueryResult cacheResult(
+                    PeopleCacheDao dao,
+                    String pkg,
+                    String authority,
+                    Cursor cursor,
+                    List<QueryParam> queryParams) {
+                List<PeopleModels.Group> groups =
+                        PeopleModels.cursorToGroups(cursor, pkg, authority);
+                dao.cacheGroupsQueryResult(pkg, groups, queryParams);
+                return new PeopleModels.GroupQueryResult(groups);
             }
 
             @Override
-            void evict(PeopleCacheRepository repo, String pkg, String type, List<String> values) {
-                repo.evictGroups(pkg, type, values);
+            void evict(PeopleCacheDao dao, String pkg, String type, List<String> values) {
+                dao.evictGroups(pkg, type, values);
             }
 
             @Override
@@ -101,13 +127,17 @@ public class SinglePeopleDirectoryQuerier {
             this.projection = ImmutableList.copyOf(projection);
         }
 
-        abstract Cursor getFromCache(
-                PeopleCacheRepository repo, String pkg, List<QueryParam> queryParams);
+        abstract PeopleModels.PeopleQueryResult getFromCache(
+                PeopleCacheDao dao, String pkg, String authority, List<QueryParam> queryParams);
 
-        abstract void cacheResult(PeopleCacheRepository repo, String pkg, Cursor cursor);
+        abstract PeopleModels.PeopleQueryResult cacheResult(
+                PeopleCacheDao dao,
+                String pkg,
+                String authority,
+                Cursor cursor,
+                List<QueryParam> queryParams);
 
-        abstract void evict(
-                PeopleCacheRepository repo, String pkg, String type, List<String> values);
+        abstract void evict(PeopleCacheDao dao, String pkg, String type, List<String> values);
 
         abstract boolean isValidSelectionType(String selectionType);
 
@@ -136,13 +166,13 @@ public class SinglePeopleDirectoryQuerier {
     }
 
     private final Context mContext;
-    private final PeopleCacheRepository mCacheRepository;
+    private final PeopleCacheDao mCacheDao;
 
     @NeededForTesting
     public SinglePeopleDirectoryQuerier(
-            @NonNull Context context, @NonNull PeopleCacheRepository cacheRepository) {
+            @NonNull Context context, @NonNull PeopleCacheDao cacheDao) {
         mContext = context;
-        mCacheRepository = cacheRepository;
+        mCacheDao = cacheDao;
     }
 
     private QueryType matchUri(@NonNull Uri uri) {
@@ -178,21 +208,9 @@ public class SinglePeopleDirectoryQuerier {
         }
         type.validateQueryArgs(queryArgs);
 
-        Cursor cachedCursor = queryCached(directory, uri, queryArgs, type);
-        if (cachedCursor != null) {
-            try {
-                if (type == QueryType.PERSON) {
-                    return new PeopleModels.PersonQueryResult(
-                            PeopleModels.cursorToPersons(
-                                    cachedCursor, directory.packageName, directory.authority));
-                } else {
-                    return new PeopleModels.GroupQueryResult(
-                            PeopleModels.cursorToGroups(
-                                    cachedCursor, directory.packageName, directory.authority));
-                }
-            } finally {
-                cachedCursor.close();
-            }
+        PeopleModels.PeopleQueryResult cachedResult = queryCached(directory, uri, queryArgs, type);
+        if (cachedResult != null) {
+            return cachedResult;
         }
 
         if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -221,23 +239,7 @@ public class SinglePeopleDirectoryQuerier {
         }
         type.validateQueryArgs(queryArgs);
 
-        Cursor cachedCursor = queryCached(directory, uri, queryArgs, type);
-        if (cachedCursor != null) {
-            try {
-                if (type == QueryType.PERSON) {
-                    return new PeopleModels.PersonQueryResult(
-                            PeopleModels.cursorToPersons(
-                                    cachedCursor, directory.packageName, directory.authority));
-                } else {
-                    return new PeopleModels.GroupQueryResult(
-                            PeopleModels.cursorToGroups(
-                                    cachedCursor, directory.packageName, directory.authority));
-                }
-            } finally {
-                cachedCursor.close();
-            }
-        }
-        return null;
+        return queryCached(directory, uri, queryArgs, type);
     }
 
     /**
@@ -276,7 +278,7 @@ public class SinglePeopleDirectoryQuerier {
         }
 
         for (QueryParam param : unpackedQueries) {
-            type.evict(mCacheRepository, directory.packageName, param.type(), param.values());
+            type.evict(mCacheDao, directory.packageName, param.type(), param.values());
         }
         return queryUncached(directory, uri, queryArgs, cancellationSignal, type);
     }
@@ -292,19 +294,14 @@ public class SinglePeopleDirectoryQuerier {
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, "Querying directory URI: " + uri + ", queryArgs: " + queryArgs);
         }
+        List<QueryParam> unpackedQueries = unpackQueries(queryArgs);
         try (Cursor result =
                 mContext.getContentResolver()
                         .query(uri, type.getProjections(), queryArgs, cancellationSignal)) {
 
             if (result != null) {
-                type.cacheResult(mCacheRepository, packageName, result);
-                if (type == QueryType.PERSON) {
-                    return new PeopleModels.PersonQueryResult(
-                            PeopleModels.cursorToPersons(result, packageName, directory.authority));
-                } else {
-                    return new PeopleModels.GroupQueryResult(
-                            PeopleModels.cursorToGroups(result, packageName, directory.authority));
-                }
+                return type.cacheResult(
+                        mCacheDao, packageName, directory.authority, result, unpackedQueries);
             } else {
                 return type == QueryType.PERSON
                         ? new PeopleModels.PersonQueryResult(new ArrayList<>())
@@ -314,7 +311,7 @@ public class SinglePeopleDirectoryQuerier {
     }
 
     @Nullable
-    private Cursor queryCached(
+    private PeopleModels.PeopleQueryResult queryCached(
             @NonNull PeopleDirectoryInfo directory,
             @NonNull Uri uri,
             @Nullable Bundle queryArgs,
@@ -329,10 +326,13 @@ public class SinglePeopleDirectoryQuerier {
                             + directory.authority
                             + ", "
                             + uri);
-            // Return an empty cursor to mean empty valid result.
-            return new MatrixCursor(type.getProjections());
+            // Return an empty result to mean empty valid result.
+            return type == QueryType.PERSON
+                    ? new PeopleModels.PersonQueryResult(new ArrayList<>())
+                    : new PeopleModels.GroupQueryResult(new ArrayList<>());
         }
-        return type.getFromCache(mCacheRepository, directory.packageName, unpackedQueries);
+        return type.getFromCache(
+                mCacheDao, directory.packageName, directory.authority, unpackedQueries);
     }
 
     @NonNull
