@@ -32,7 +32,7 @@ import android.os.Trace;
 import android.provider.PeopleContract;
 import android.util.Log;
 
-import com.android.providers.contacts.people.core.PeopleCacheRepository;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
@@ -90,9 +90,9 @@ public class PeopleProvider extends ContentProvider {
 
         // Create dependencies for the delegate
         PeopleDirectoryManager directoryManager = new PeopleDirectoryManager(context);
-        PeopleCacheRepository cacheRepository = PeopleCacheRepository.getInstance(context);
+        PeopleCacheDao cacheDao = PeopleCacheDao.getInstance(context);
         SinglePeopleDirectoryQuerier singleDirectoryQuerier =
-                new SinglePeopleDirectoryQuerier(context, cacheRepository);
+                new SinglePeopleDirectoryQuerier(context, cacheDao);
         NotificationDependencyManager notificationDependencyManager =
                 new NotificationDependencyManager(context.getContentResolver());
         CallLogsReader callLogsReader = new CallLogsReader(context.getContentResolver());
@@ -104,7 +104,7 @@ public class PeopleProvider extends ContentProvider {
                         singleDirectoryQuerier,
                         callLogsReader,
                         contactsReader,
-                        cacheRepository);
+                        cacheDao);
 
         PeopleDirectoryQueryDispatcher queryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
@@ -137,7 +137,7 @@ public class PeopleProvider extends ContentProvider {
                         directoryManager,
                         singleDirectoryQuerier,
                         notificationDependencyManager,
-                        cacheRepository,
+                        cacheDao,
                         prefetcher,
                         queryDispatcher,
                         prefetchingQueueSupplier,

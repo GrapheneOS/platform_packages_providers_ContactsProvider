@@ -34,7 +34,7 @@ import android.provider.PeopleContract;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
 
-import com.android.providers.contacts.people.core.PeopleCacheRepository;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 
@@ -58,7 +58,7 @@ public class PeopleDirectoryPrefetcherTest {
     @Mock private SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     @Mock private CallLogsReader mCallLogReader;
     @Mock private ContactsReader mContactsReader;
-    @Mock private PeopleCacheRepository mCacheRepository;
+    @Mock private PeopleCacheDao mCacheDao;
 
     private PeopleDirectoryPrefetcher mPrefetcher;
     private PeopleDirectoryInfo mDirectory;
@@ -69,10 +69,10 @@ public class PeopleDirectoryPrefetcherTest {
     public void setUp() {
         MockitoAnnotations.initMocks(this);
         // By default, assume all query values are not cached and should be prefetched.
-        when(mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+        when(mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
                         any(), any(), any(), anyLong()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
-        when(mCacheRepository.filterUncoveredOrExpiredGroupQueryValues(
+        when(mCacheDao.filterUncoveredOrExpiredGroupQueryValues(
                         any(), any(), any(), anyLong()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
         mPrefetcher =
@@ -81,7 +81,7 @@ public class PeopleDirectoryPrefetcherTest {
                         mSingleDirectoryQuerier,
                         mCallLogReader,
                         mContactsReader,
-                        mCacheRepository);
+                        mCacheDao);
         mDirectory = new PeopleDirectoryInfo(1, "com.example.authority", "com.example.package");
         expectedPersonUri =
                 PeopleContract.Persons.CONTENT_URI
@@ -153,7 +153,7 @@ public class PeopleDirectoryPrefetcherTest {
 
     @Test
     public void testPrefetchDirectory_personFilteredOutSkipped() {
-        when(mCacheRepository.filterUncoveredOrExpiredPersonQueryValues(
+        when(mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
                         any(), any(), any(), anyLong()))
                 .thenReturn(new ArrayList<>());
         mockContactsPhones("123-4567");
@@ -166,7 +166,7 @@ public class PeopleDirectoryPrefetcherTest {
 
     @Test
     public void testPrefetchDirectory_groupFilteredOutSkipped() {
-        when(mCacheRepository.filterUncoveredOrExpiredGroupQueryValues(
+        when(mCacheDao.filterUncoveredOrExpiredGroupQueryValues(
                         any(), any(), any(), anyLong()))
                 .thenReturn(new ArrayList<>());
         mockCallLogLookupKeys(
