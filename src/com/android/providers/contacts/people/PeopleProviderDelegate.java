@@ -53,8 +53,9 @@ import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import com.android.providers.contacts.util.ContactsPermissions;
 
 import java.util.List;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Delegate for {@link PeopleProvider} that handles the actual business logic. This separation
@@ -70,7 +71,10 @@ public class PeopleProviderDelegate {
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleDirectoryQueryDispatcher mQueryDispatcher;
     private final PeopleDirectoryPrefetcher mPrefetcher;
-    private final ExecutorService mDirectoryExecutor;
+    private final ScheduledExecutorService mDirectoryExecutor;
+    private final Object mDiscoverDirectoriesLock = new Object();
+    private final long mDiscoverDirectoriesDebounceDelayMs;
+    private Future<?> mDiscoverDirectoriesFuture;
     private final Supplier<PrefetchingQueue> mPrefetchingQueueSupplier;
     private PrefetchingQueue mPrefetchingQueue;
 
@@ -81,6 +85,7 @@ public class PeopleProviderDelegate {
      * Constructor for PeopleProviderDelegate. All major dependencies are passed in to allow full
      * mocking in tests.
      */
+
     public PeopleProviderDelegate(
             @NonNull Context context,
             @NonNull PeopleDirectoryManager directoryManager,
@@ -90,7 +95,8 @@ public class PeopleProviderDelegate {
             @NonNull PeopleDirectoryPrefetcher prefetcher,
             @NonNull PeopleDirectoryQueryDispatcher queryDispatcher,
             @NonNull Supplier<PrefetchingQueue> prefetchingQueueSupplier,
-            @NonNull ExecutorService directoryExecutor) {
+            @NonNull ScheduledExecutorService directoryExecutor,
+            long discoverDirectoriesDebounceDelayMs) {
         mContext = context;
         mDirectoryManager = directoryManager;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
@@ -100,6 +106,7 @@ public class PeopleProviderDelegate {
         mQueryDispatcher = queryDispatcher;
         mPrefetchingQueueSupplier = prefetchingQueueSupplier;
         mDirectoryExecutor = directoryExecutor;
+        mDiscoverDirectoriesDebounceDelayMs = discoverDirectoriesDebounceDelayMs;
     }
 
     private synchronized PrefetchingQueue getPrefetchingQueue() {
@@ -113,7 +120,8 @@ public class PeopleProviderDelegate {
         if (Log.isLoggable(TAG, Log.INFO)) {
             Log.i(TAG, "PeopleProviderDelegate.onCreate called");
         }
-        discoverDirectories();
+        // Pass 0 to run discovery immediately on startup, bypassing the debounce delay.
+        discoverDirectories(0);
         registerPackageChangeReceiver();
         mChangeObserver =
                 new PeopleChangeObserver(mContext, mDirectoryManager, this::getPrefetchingQueue);
@@ -121,16 +129,22 @@ public class PeopleProviderDelegate {
         return true;
     }
 
-    private void discoverDirectories() {
-        Future<?> unused =
-                mDirectoryExecutor.submit(
-                        () -> {
-                            try {
-                                mDirectoryManager.discoverAndSyncDirectories();
-                            } catch (Exception e) {
-                                Log.e(TAG, "Failed to discover directories", e);
-                            }
-                        });
+    private void discoverDirectories(long debounceMs) {
+        synchronized (mDiscoverDirectoriesLock) {
+            if (mDiscoverDirectoriesFuture != null) {
+                mDiscoverDirectoriesFuture.cancel(false);
+            }
+            mDiscoverDirectoriesFuture = mDirectoryExecutor.schedule(
+                    () -> {
+                        try {
+                            mDirectoryManager.discoverAndSyncDirectories();
+                        } catch (Exception e) {
+                            Log.e(TAG, "Failed to discover directories", e);
+                        }
+                    },
+                    debounceMs,
+                    TimeUnit.MILLISECONDS);
+        }
     }
 
     private void registerPackageChangeReceiver() {
@@ -145,11 +159,16 @@ public class PeopleProviderDelegate {
                         }
                         if (Intent.ACTION_PACKAGE_ADDED.equals(action)
                                 || Intent.ACTION_PACKAGE_REMOVED.equals(action)
-                                || Intent.ACTION_PACKAGE_REPLACED.equals(action)) {
+                                || Intent.ACTION_PACKAGE_REPLACED.equals(action)
+                                || Intent.ACTION_PACKAGE_CHANGED.equals(action)) {
                             if (Log.isLoggable(TAG, Log.DEBUG)) {
-                                Log.d(TAG, "Package change detected, rediscovering directories.");
+                                Log.d(
+                                        TAG,
+                                        "Package change detected ("
+                                                + action
+                                                + "), rediscovering directories.");
                             }
-                            discoverDirectories();
+                            discoverDirectories(mDiscoverDirectoriesDebounceDelayMs);
                         }
                     }
                 };
@@ -157,6 +176,7 @@ public class PeopleProviderDelegate {
         intentFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         intentFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         intentFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        intentFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
         intentFilter.addDataScheme("package");
         mContext.registerReceiver(mPackageChangeReceiver, intentFilter);
     }
@@ -175,6 +195,12 @@ public class PeopleProviderDelegate {
         if (mPackageChangeReceiver != null) {
             mContext.unregisterReceiver(mPackageChangeReceiver);
             mPackageChangeReceiver = null;
+        }
+        synchronized (mDiscoverDirectoriesLock) {
+            if (mDiscoverDirectoriesFuture != null) {
+                mDiscoverDirectoriesFuture.cancel(false);
+                mDiscoverDirectoriesFuture = null;
+            }
         }
     }
 
