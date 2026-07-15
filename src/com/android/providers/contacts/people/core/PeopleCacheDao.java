@@ -149,6 +149,7 @@ public class PeopleCacheDao {
                                         person.photoUri(),
                                         person.displayName(),
                                         person.capability(),
+                                        person.isKnown(),
                                         now);
                         lookupKeyToPersonId.put(person.lookupKey(), personId);
                     }
