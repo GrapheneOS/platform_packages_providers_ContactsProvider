@@ -4008,6 +4008,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         final SQLiteDatabase db = mDbHelper.get().getWritableDatabase();
 
+        if (!callerIsSyncAdapter) {
+            selection = DatabaseUtils.concatenateWhere(selection, Data.IS_READ_ONLY + "=0");
+        }
+
         // Note that the query will return data according to the access restrictions,
         // so we don't need to worry about deleting data we don't have permission to read.
         Uri dataUri = inProfileMode()
@@ -4040,9 +4044,12 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         // Note that the query will return data according to the access restrictions,
         // so we don't need to worry about deleting data we don't have permission to read.
+        // This method is only used by Legacy API callers (non-sync adapters) so it should not be
+        // allowed to delete read-only rows.
+        String selection = Data._ID + "=? AND " + Data.IS_READ_ONLY + "=0";
         mSelectionArgs1[0] = String.valueOf(dataId);
         Cursor c = queryInternal(Data.CONTENT_URI, DataRowHandler.DataDeleteQuery.COLUMNS,
-                Data._ID + "=?", mSelectionArgs1, null, null);
+                selection, mSelectionArgs1, null, null);
 
         try {
             if (!c.moveToFirst()) {
