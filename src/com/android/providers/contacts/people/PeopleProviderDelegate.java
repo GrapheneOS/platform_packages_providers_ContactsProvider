@@ -36,6 +36,7 @@ import android.os.CancellationSignal;
 import android.os.Trace;
 import android.permission.flags.Flags;
 import android.provider.PeopleContract;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import android.util.Log;
 
@@ -52,6 +53,7 @@ import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
 import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import com.android.providers.contacts.util.ContactsPermissions;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -205,6 +207,7 @@ public class PeopleProviderDelegate {
     }
 
     public Cursor query(
+            @NonNull String callingPackage,
             @NonNull Uri uri,
             @Nullable String[] projection,
             @Nullable Bundle queryArgs,
@@ -224,12 +227,17 @@ public class PeopleProviderDelegate {
             if (type == null) {
                 throw new IllegalArgumentException("Unsupported URI: " + uri);
             }
+
+            Predicate<String> canAccess =
+                    targetPackage -> isPackageVisible(callingPackage, targetPackage);
+
             if (type == PeopleProviderUriType.DIRECTORIES) {
-                return mDirectoryManager.queryDirectoriesTable(projection);
+                return mDirectoryManager.queryDirectoriesTable(canAccess, projection);
             }
             List<QueryArgsUtil.DirectoryQueryTarget> targets =
                     QueryArgsUtil.extractDirectoryQueryTargets(
                             queryArgs, mDirectoryManager::getDirectoryInfosByPackageNames);
+
             if (targets == null || targets.isEmpty()) {
                 Log.w(TAG, "No matching directories or queries");
                 String[] actualProjection = projection;
@@ -238,6 +246,27 @@ public class PeopleProviderDelegate {
                 }
                 return new MatrixCursor(actualProjection);
             }
+
+            targets = targets.stream()
+                    .filter(target -> {
+                        String targetPackage = target.directory().packageName;
+                        boolean visible = canAccess.test(targetPackage);
+                        if (!visible) {
+                            Log.w(TAG, "Filtering out invisible target package: " + targetPackage);
+                        }
+                        return visible;
+                    })
+                    .toList();
+
+            if (targets.isEmpty()) {
+                Log.w(TAG, "No visible matching directories or queries");
+                String[] actualProjection = projection;
+                if (actualProjection == null) {
+                    actualProjection = type.getProjection();
+                }
+                return new MatrixCursor(actualProjection);
+            }
+
             return mQueryDispatcher.dispatchQueries(targets, uri, projection, cancellationSignal);
         } finally {
             Trace.endSection();
@@ -334,11 +363,24 @@ public class PeopleProviderDelegate {
             throw e;
         }
 
-        // Enforce that the target package is a registered People Directory
+        // Enforce package visibility
+        boolean isInvalidTarget = false;
+
+        // 1. Enforce that the target package is a registered People Directory
         List<PeopleDirectoryInfo> matchedDirs =
                 mDirectoryManager.getDirectoryInfosByPackageNames(List.of(targetPackage));
         if (matchedDirs == null || matchedDirs.isEmpty()) {
+            isInvalidTarget = true;
             Log.w(TAG, "call() failed: target package '" + targetPackage + "' is not recognized");
+        }
+        // 2. Enforce package visibility (if registered and not self)
+        else if (!isPackageVisible(callingPackage, targetPackage)) {
+            isInvalidTarget = true;
+            Log.w(TAG, "call() failed: target package '" + targetPackage
+                    + "' is not visible to " + callingPackage);
+        }
+
+        if (isInvalidTarget) {
             throw new IllegalArgumentException(
                     "Target package '"
                             + targetPackage
@@ -425,5 +467,17 @@ public class PeopleProviderDelegate {
             case PeopleProviderUriType.DIRECTORIES -> PeopleContract.Directory.CONTENT_TYPE;
             default -> null;
         };
+    }
+    private boolean isPackageVisible(
+            @NonNull String callingPackage, @NonNull String targetPackage) {
+        if (callingPackage.equals(mContext.getPackageName())) {
+            return true;
+        }
+        try {
+            return mContext.getPackageManager().canPackageQuery(callingPackage, targetPackage);
+        } catch (PackageManager.NameNotFoundException e) {
+            Log.e(TAG, "Failed to check package visibility for " + targetPackage, e);
+            return false;
+        }
     }
 }
