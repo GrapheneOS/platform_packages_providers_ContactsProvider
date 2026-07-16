@@ -69,10 +69,12 @@ import java.util.concurrent.LinkedBlockingQueue;
 public class PeopleProvider extends ContentProvider {
     private static final String TAG = "PeopleProvider";
 
+    private static final long DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS = 30000;
+
     private PeopleProviderDelegate mDelegate;
     private ThreadPoolExecutor mQueryExecutor;
     private ScheduledExecutorService mCancellationTimeoutExecutor;
-    private ExecutorService mDirectoryExecutor;
+    private ScheduledExecutorService mDirectoryExecutor;
 
     @Override
     public boolean onCreate() {
@@ -86,7 +88,7 @@ public class PeopleProvider extends ContentProvider {
                 new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         mQueryExecutor.allowCoreThreadTimeOut(true);
         mCancellationTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
-        mDirectoryExecutor = Executors.newSingleThreadExecutor();
+        mDirectoryExecutor = Executors.newSingleThreadScheduledExecutor();
 
         // Create dependencies for the delegate
         PeopleDirectoryManager directoryManager = new PeopleDirectoryManager(context);
@@ -141,7 +143,8 @@ public class PeopleProvider extends ContentProvider {
                         prefetcher,
                         queryDispatcher,
                         prefetchingQueueSupplier,
-                        mDirectoryExecutor);
+                        mDirectoryExecutor,
+                        DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS);
 
         return mDelegate.onCreate();
     }

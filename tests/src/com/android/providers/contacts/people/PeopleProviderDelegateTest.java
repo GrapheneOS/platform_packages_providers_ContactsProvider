@@ -97,6 +97,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.mockito.Mockito;
 import java.util.stream.Collectors;
 
 import static com.google.common.truth.Truth.assertThat;
@@ -109,10 +110,12 @@ public class PeopleProviderDelegateTest {
     private static final String TEST_PACKAGE_1 = "com.test.package1";
     private static final String TEST_AUTHORITY_2 = "com.test.provider2";
     private static final String TEST_PACKAGE_2 = "com.test.package2";
+    private static final long TEST_DEBOUNCE_DELAY_MS = 500;
 
     private MockContentResolver mResolver;
     private IsolatedContext mContext;
     private PeopleProviderDelegate mDelegate;
+    private BroadcastReceiver mCapturedPackageChangeReceiver;
     private FakePackageManager mPackageManager;
     private int mPrefetchPushCount = 0;
 
@@ -127,7 +130,7 @@ public class PeopleProviderDelegateTest {
     private PeopleDirectoryPrefetcher mPrefetcher;
     private PrefetchingQueue mPrefetchingQueue;
     private ThreadPoolExecutor mQueryExecutor;
-    private ExecutorService mDirectoryExecutor;
+    private ScheduledExecutorService mDirectoryExecutor;
     private ScheduledExecutorService mTimeoutExecutor;
 
     private List<CallLogsReader.LookupItem> mFakeCallLogItems = null;
@@ -182,7 +185,7 @@ public class PeopleProviderDelegateTest {
         mQueryExecutor =
                 new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         mQueryExecutor.allowCoreThreadTimeOut(true);
-        mDirectoryExecutor = Executors.newSingleThreadExecutor();
+        mDirectoryExecutor = Executors.newSingleThreadScheduledExecutor();
         mTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
 
         mFakeCallLogItems = new ArrayList<>();
@@ -191,6 +194,7 @@ public class PeopleProviderDelegateTest {
         mHasReadContactsPermission = true;
         mHasManageContactsPermission = true;
     }
+
 
     private void startDelegate() {
         CallLogsReader callLogsReader = new FakeCallLogsReader(mResolver, mFakeCallLogItems);
@@ -234,7 +238,8 @@ public class PeopleProviderDelegateTest {
                         mPrefetcher,
                         mQueryDispatcher,
                         () -> mPrefetchingQueue,
-                        mDirectoryExecutor);
+                        mDirectoryExecutor,
+                        TEST_DEBOUNCE_DELAY_MS);
         mDelegate.onCreate();
     }
 
@@ -746,6 +751,49 @@ public class PeopleProviderDelegateTest {
                                 extras));
     }
 
+    @Test
+    public void testPackageChange_debounced() throws Exception {
+        // Spy on directory manager to verify calls
+        mDirectoryManager = Mockito.spy(mDirectoryManager);
+
+        // Start delegate with debounce delay
+        startDelegate();
+
+        // Wait for onCreate discovery to finish
+        mDirectoryExecutor.submit(() -> {}).get();
+        Mockito.clearInvocations(mDirectoryManager);
+
+        // Set up latch and stub after onCreate
+        CountDownLatch latch = new CountDownLatch(1);
+        Mockito.doAnswer(
+                        invocation -> {
+                            invocation.callRealMethod();
+                            latch.countDown();
+                            return null;
+                        })
+                .when(mDirectoryManager)
+                .discoverAndSyncDirectories();
+
+        // Trigger package change events
+        Intent intent = new Intent(Intent.ACTION_PACKAGE_ADDED);
+        intent.setData(Uri.parse("package:com.test.newpackage"));
+        mCapturedPackageChangeReceiver.onReceive(mContext, intent);
+        mCapturedPackageChangeReceiver.onReceive(mContext, intent);
+        mCapturedPackageChangeReceiver.onReceive(mContext, intent);
+
+        // Verify no immediate discovery
+        Mockito.verify(mDirectoryManager, Mockito.never()).discoverAndSyncDirectories();
+
+        // Wait for debounce delay
+        boolean called = latch.await(1, TimeUnit.SECONDS);
+        assertThat(called).isTrue();
+
+        mDirectoryExecutor.submit(() -> {}).get(); // Wait for executor to idle
+
+        // Verify discovery was called exactly once
+        Mockito.verify(mDirectoryManager, Mockito.times(1)).discoverAndSyncDirectories();
+    }
+
     private IsolatedContext createIsolatedContext(Context targetContext) {
         MockContext mockContext =
                 new MockContext() {
@@ -827,6 +875,14 @@ public class PeopleProviderDelegateTest {
                     @Override
                     public Intent registerReceiver(
                             BroadcastReceiver receiver, IntentFilter filter) {
+                        mCapturedPackageChangeReceiver = receiver;
+                        return null;
+                    }
+
+                    @Override
+                    public Intent registerReceiver(
+                            BroadcastReceiver receiver, IntentFilter filter, int flags) {
+                        mCapturedPackageChangeReceiver = receiver;
                         return null;
                     }
 
@@ -843,6 +899,23 @@ public class PeopleProviderDelegateTest {
                     }
                 };
         return new IsolatedContext(mResolver, renamingContext) {
+            @Override
+            public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
+                return renamingContext.registerReceiver(
+                        receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            }
+
+            @Override
+            public Intent registerReceiver(
+                    BroadcastReceiver receiver, IntentFilter filter, int flags) {
+                return renamingContext.registerReceiver(receiver, filter, flags);
+            }
+
+            @Override
+            public void unregisterReceiver(BroadcastReceiver receiver) {
+                renamingContext.unregisterReceiver(receiver);
+            }
+
             @Override
             public Object getSystemService(String name) {
                 Object service = super.getSystemService(name);
