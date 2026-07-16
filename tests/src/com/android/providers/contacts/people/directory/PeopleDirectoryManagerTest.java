@@ -130,18 +130,40 @@ public class PeopleDirectoryManagerTest {
 
         String[] projection =
                 new String[] {
-                    PeopleDirectoryDbHelper.COLUMN_ID,
-                    PeopleDirectoryDbHelper.COLUMN_AUTHORITY,
-                    PeopleDirectoryDbHelper.COLUMN_PACKAGE_NAME
+                    PeopleContract.Directory.DIRECTORY_AUTHORITY,
+                    PeopleContract.Directory.PACKAGE_NAME
                 };
 
-        try (Cursor cursor = mManager.queryDirectoriesTable(projection)) {
+        try (Cursor cursor = mManager.queryDirectoriesTable(pkg -> true, projection)) {
             assertNotNull(cursor);
             assertEquals(1, cursor.getCount());
             assertTrue(cursor.moveToFirst());
-            assertTrue(cursor.getLong(0) > 0);
-            assertEquals("com.test.auth", cursor.getString(1));
-            assertEquals("com.test.pkg", cursor.getString(2));
+            assertEquals("com.test.auth", cursor.getString(0));
+            assertEquals("com.test.pkg", cursor.getString(1));
+        }
+    }
+
+    @Test
+    public void testQueryDirectoriesTable_withVisibilityFiltering() {
+        // Setup database with two entries
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(
+                        createPackageInfo("com.visible.pkg", "com.visible.auth", true),
+                        createPackageInfo("com.hidden.pkg", "com.hidden.auth", true)
+                ));
+        mManager.discoverAndSyncDirectories();
+
+        String[] projection =
+                new String[] {
+                    PeopleContract.Directory.PACKAGE_NAME
+                };
+
+        try (Cursor cursor = mManager.queryDirectoriesTable(
+                pkg -> "com.visible.pkg".equals(pkg), projection)) {
+            assertNotNull(cursor);
+            assertEquals(1, cursor.getCount());
+            assertTrue(cursor.moveToFirst());
+            assertEquals("com.visible.pkg", cursor.getString(0));
         }
     }
 
