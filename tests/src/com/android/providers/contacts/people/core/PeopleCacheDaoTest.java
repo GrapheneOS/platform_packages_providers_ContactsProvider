@@ -71,6 +71,7 @@ public class PeopleCacheDaoTest {
                                 "photo1",
                                 "Name 1",
                                 1,
+                                true,
                                 "value1",
                                 Persons.Query.SELECTION_TYPE_PHONE,
                                 PKG,
@@ -80,6 +81,7 @@ public class PeopleCacheDaoTest {
                                 null,
                                 "Name 2",
                                 0,
+                                false,
                                 "value1",
                                 Persons.Query.SELECTION_TYPE_PHONE,
                                 PKG,
@@ -94,8 +96,7 @@ public class PeopleCacheDaoTest {
                 mCacheDao.getPersonsFromCache(PKG, AUTHORITY, params);
         assertThat(cached.isPresent()).isTrue();
         assertThat(cached.get()).hasSize(2);
-        assertThat(cached.get().get(0).lookupKey()).isEqualTo("lookup1");
-        assertThat(cached.get().get(1).lookupKey()).isEqualTo("lookup2");
+        assertThat(cached.get()).containsExactlyElementsIn(persons).inOrder();
     }
 
     @Test
@@ -168,7 +169,7 @@ public class PeopleCacheDaoTest {
                 mCacheDao.getGroupsFromCache(PKG, AUTHORITY, params);
         assertThat(cached.isPresent()).isTrue();
         assertThat(cached.get()).hasSize(1);
-        assertThat(cached.get().get(0).lookupKey()).isEqualTo("lookup1");
+        assertThat(cached.get()).containsExactlyElementsIn(groups).inOrder();
     }
 
     @Test
@@ -211,6 +212,7 @@ public class PeopleCacheDaoTest {
                                 null,
                                 "Name 1",
                                 0,
+                                false,
                                 "value1",
                                 Persons.Query.SELECTION_TYPE_PHONE,
                                 PKG,
@@ -238,6 +240,7 @@ public class PeopleCacheDaoTest {
                                 null,
                                 "Name 1",
                                 0,
+                                false,
                                 "value1",
                                 Persons.Query.SELECTION_TYPE_PHONE,
                                 PKG,
@@ -322,6 +325,7 @@ public class PeopleCacheDaoTest {
                                 null,
                                 "Name 1",
                                 0,
+                                false,
                                 "value1",
                                 Persons.Query.SELECTION_TYPE_PHONE,
                                 PKG,
@@ -370,6 +374,7 @@ public class PeopleCacheDaoTest {
                                 null,
                                 "Name 1",
                                 0,
+                                false,
                                 "value1",
                                 Persons.Query.SELECTION_TYPE_PHONE,
                                 PKG,
@@ -387,6 +392,7 @@ public class PeopleCacheDaoTest {
                 mCacheDao.getPersonsFromCache(PKG, AUTHORITY, params);
         assertThat(cached.isPresent()).isFalse();
     }
+
 
     @Test
     public void getInstance_returnsSingleton() {

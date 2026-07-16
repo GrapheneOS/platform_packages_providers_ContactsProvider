@@ -61,8 +61,9 @@ class PeopleCacheStatementHelper {
                 + PersonEntry.COLUMN_NAME_PHOTO_URI + ", "
                 + PersonEntry.COLUMN_NAME_DISPLAY_NAME + ", "
                 + PersonEntry.COLUMN_NAME_CAPABILITY + ", "
+                + PersonEntry.COLUMN_NAME_IS_KNOWN + ", "
                 + PersonEntry.COLUMN_NAME_LAST_UPDATED
-                + ") VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT("
+                + ") VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT("
                 + PersonEntry.COLUMN_NAME_PACKAGE_NAME + ", "
                 + PersonEntry.COLUMN_NAME_LOOKUP_KEY
                 + ") DO UPDATE SET "
@@ -72,6 +73,8 @@ class PeopleCacheStatementHelper {
                 + PersonEntry.COLUMN_NAME_DISPLAY_NAME + ", "
                 + PersonEntry.COLUMN_NAME_CAPABILITY + " = excluded."
                 + PersonEntry.COLUMN_NAME_CAPABILITY + ", "
+                + PersonEntry.COLUMN_NAME_IS_KNOWN + " = excluded."
+                + PersonEntry.COLUMN_NAME_IS_KNOWN + ", "
                 + PersonEntry.COLUMN_NAME_LAST_UPDATED + " = excluded."
                 + PersonEntry.COLUMN_NAME_LAST_UPDATED
         );
@@ -120,7 +123,7 @@ class PeopleCacheStatementHelper {
     public synchronized long upsertPersonRow(
             @NonNull String packageName, @NonNull String lookupKey,
             @Nullable String photoUri, @Nullable String displayName,
-            int capability, long lastUpdated) {
+            int capability, boolean isKnown, long lastUpdated) {
         ensureStatementsCompiled();
         mInsertPersonStatement.clearBindings();
         mInsertPersonStatement.bindString(1, packageName);
@@ -136,7 +139,8 @@ class PeopleCacheStatementHelper {
             mInsertPersonStatement.bindString(4, displayName);
         }
         mInsertPersonStatement.bindLong(5, capability);
-        mInsertPersonStatement.bindLong(6, lastUpdated);
+        mInsertPersonStatement.bindLong(6, isKnown ? 1 : 0);
+        mInsertPersonStatement.bindLong(7, lastUpdated);
         mInsertPersonStatement.executeInsert();
 
         mQueryPersonIdStatement.clearBindings();

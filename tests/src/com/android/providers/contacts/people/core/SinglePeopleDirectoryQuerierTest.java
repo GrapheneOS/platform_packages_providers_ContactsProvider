@@ -99,6 +99,7 @@ public class SinglePeopleDirectoryQuerierTest {
             PeopleContract.Persons.PHOTO_URI,
             PeopleContract.Persons.DISPLAY_NAME,
             PeopleContract.Persons.CAPABILITY,
+            PeopleContract.Persons.IS_KNOWN,
             PeopleContract.QUERY_ARG_SELECTION_VALUE,
             PeopleContract.QUERY_ARG_SELECTION_TYPE
         };
@@ -109,6 +110,7 @@ public class SinglePeopleDirectoryQuerierTest {
                     "photo1",
                     "name1",
                     1,
+                    1, // isKnown = true
                     "123456",
                     PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
@@ -140,6 +142,7 @@ public class SinglePeopleDirectoryQuerierTest {
                         "photo1",
                         "name1",
                         1,
+                        true,
                         "123456",
                         PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                         mDirectoryInfo.packageName,
@@ -166,6 +169,7 @@ public class SinglePeopleDirectoryQuerierTest {
             PeopleContract.Persons.PHOTO_URI,
             PeopleContract.Persons.DISPLAY_NAME,
             PeopleContract.Persons.CAPABILITY,
+            PeopleContract.Persons.IS_KNOWN,
             PeopleContract.QUERY_ARG_SELECTION_VALUE,
             PeopleContract.QUERY_ARG_SELECTION_TYPE
         };
@@ -176,6 +180,7 @@ public class SinglePeopleDirectoryQuerierTest {
                     "photo1",
                     "name1",
                     1,
+                    1, // isKnown = true
                     "123456",
                     PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
@@ -193,6 +198,7 @@ public class SinglePeopleDirectoryQuerierTest {
                         "photo1",
                         "name1",
                         1,
+                        true,
                         "123456",
                         PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                         mDirectoryInfo.packageName,
@@ -242,6 +248,7 @@ public class SinglePeopleDirectoryQuerierTest {
             PeopleContract.Persons.PHOTO_URI,
             PeopleContract.Persons.DISPLAY_NAME,
             PeopleContract.Persons.CAPABILITY,
+            PeopleContract.Persons.IS_KNOWN,
             PeopleContract.QUERY_ARG_SELECTION_VALUE,
             PeopleContract.QUERY_ARG_SELECTION_TYPE
         };
@@ -252,6 +259,7 @@ public class SinglePeopleDirectoryQuerierTest {
                     "photo1",
                     "name1",
                     1,
+                    0, // isKnown = false
                     "123456",
                     PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
@@ -277,6 +285,7 @@ public class SinglePeopleDirectoryQuerierTest {
                     "photo1",
                     "name1_updated",
                     1,
+                    1, // isKnown = true
                     "123456",
                     PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                 });
@@ -292,6 +301,7 @@ public class SinglePeopleDirectoryQuerierTest {
                         "photo1",
                         "name1_updated",
                         1,
+                        true,
                         "123456",
                         PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                         mDirectoryInfo.packageName,
