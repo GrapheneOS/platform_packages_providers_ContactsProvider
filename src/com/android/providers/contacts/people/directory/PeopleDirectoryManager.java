@@ -20,8 +20,11 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.util.Log;
 import android.provider.PeopleContract;
+import java.util.function.Predicate;
+import com.android.providers.contacts.people.core.PeopleModels;
 
 import com.android.providers.contacts.util.NeededForTesting;
 
@@ -116,11 +119,52 @@ public class PeopleDirectoryManager {
     /**
      * Queries the directories table.
      *
+     * @param canAccess Predicate to check if the caller can access a package.
      * @param projection The columns to return.
      * @return A {@link Cursor} containing the query results.
      */
-    public Cursor queryDirectoriesTable(String[] projection) {
-        return mPeopleDirectoryDao.queryDirectoriesTable(projection);
+    public Cursor queryDirectoriesTable(Predicate<String> canAccess, String[] projection) {
+        // We need all columns because the requested columns may not include package_name,
+        // which is necessary for visibility filtering
+        Cursor cursor =
+                mPeopleDirectoryDao.queryDirectoriesTable(PeopleModels.DIRECTORY_PROJECTION);
+        try {
+            return filterDirectories(cursor, canAccess, projection);
+        } finally {
+            cursor.close();
+        }
+    }
+
+    private Cursor filterDirectories(
+            Cursor cursor, Predicate<String> canAccess, String[] projection) {
+        String[] resultProjection =
+                projection != null ? projection : PeopleModels.DIRECTORY_PROJECTION;
+        MatrixCursor result = new MatrixCursor(resultProjection);
+
+        int packageColIdx = cursor.getColumnIndexOrThrow(PeopleContract.Directory.PACKAGE_NAME);
+        int authColIdx = cursor.getColumnIndexOrThrow(PeopleContract.Directory.DIRECTORY_AUTHORITY);
+
+        while (cursor.moveToNext()) {
+            String packageName = cursor.getString(packageColIdx);
+            String authority = cursor.getString(authColIdx);
+
+            if (!canAccess.test(packageName)) {
+                continue;
+            }
+
+            MatrixCursor.RowBuilder row = result.newRow();
+            for (String col : resultProjection) {
+                switch (col) {
+                    case PeopleContract.Directory.PACKAGE_NAME:
+                        row.add(PeopleContract.Directory.PACKAGE_NAME, packageName);
+                        break;
+                    case PeopleContract.Directory.DIRECTORY_AUTHORITY:
+                        row.add(PeopleContract.Directory.DIRECTORY_AUTHORITY, authority);
+                        break;
+                }
+            }
+        }
+        return result;
     }
 
     /**

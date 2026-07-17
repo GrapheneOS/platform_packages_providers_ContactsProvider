@@ -29,7 +29,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 @NeededForTesting
 public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
-    public static final int DATABASE_VERSION = 3;
+    public static final int DATABASE_VERSION = 4;
     public static final String DATABASE_NAME = "people_cache.db";
     public static final String PERSON_CACHE_VIEW_NAME = "person_cache_view";
     public static final String GROUP_CACHE_VIEW_NAME = "group_cache_view";
@@ -47,6 +47,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
         public static final String COLUMN_NAME_PHOTO_URI = "photo_uri";
         public static final String COLUMN_NAME_DISPLAY_NAME = "display_name";
         public static final String COLUMN_NAME_CAPABILITY = "capability";
+        public static final String COLUMN_NAME_IS_KNOWN = "is_known";
         public static final String COLUMN_NAME_LAST_UPDATED = "last_updated";
     }
 
@@ -117,6 +118,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                     + " TEXT, "
                     + PersonEntry.COLUMN_NAME_CAPABILITY
                     + " INTEGER, "
+                    + PersonEntry.COLUMN_NAME_IS_KNOWN
+                    + " INTEGER DEFAULT 0, "
                     + PersonEntry.COLUMN_NAME_LAST_UPDATED
                     + " INTEGER, "
                     + "UNIQUE ("
@@ -238,6 +241,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                    p.%s AS "%s",
                    p.%s AS "%s",
                    p.%s AS "%s",
+                   p.%s AS "%s",
                    q.%s AS "%s",
                    q.%s AS "%s",
                    q.%s AS "%s",
@@ -247,6 +251,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
             LEFT JOIN %s p ON qr.%s = p.%s
             UNION ALL
             SELECT p.%s AS "%s",
+                   p.%s AS "%s",
                    p.%s AS "%s",
                    p.%s AS "%s",
                    p.%s AS "%s",
@@ -267,6 +272,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             PeopleContract.Persons.DISPLAY_NAME,
                             PersonEntry.COLUMN_NAME_CAPABILITY,
                             PeopleContract.Persons.CAPABILITY,
+                            PersonEntry.COLUMN_NAME_IS_KNOWN,
+                            PeopleContract.Persons.IS_KNOWN,
                             PersonQueryEntry.COLUMN_NAME_QUERY_VALUE,
                             PeopleContract.QUERY_ARG_SELECTION_VALUE,
                             PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
@@ -293,6 +300,8 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             PeopleContract.Persons.DISPLAY_NAME,
                             PersonEntry.COLUMN_NAME_CAPABILITY,
                             PeopleContract.Persons.CAPABILITY,
+                            PersonEntry.COLUMN_NAME_IS_KNOWN,
+                            PeopleContract.Persons.IS_KNOWN,
                             PersonEntry.COLUMN_NAME_LOOKUP_KEY,
                             PeopleContract.QUERY_ARG_SELECTION_VALUE,
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,

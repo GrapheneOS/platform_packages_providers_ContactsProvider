@@ -121,9 +121,9 @@ public class PeopleDirectoryQueryDispatcherTest {
         targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir2, args2));
 
         List<PeopleModels.Person> p1 = new ArrayList<>();
-        p1.add(new PeopleModels.Person("k1", null, "User1", 0, null, null, "pkg1", "auth1"));
+        p1.add(new PeopleModels.Person("k1", null, "User1", 0, false, null, null, "pkg1", "auth1"));
         List<PeopleModels.Person> p2 = new ArrayList<>();
-        p2.add(new PeopleModels.Person("k2", null, "User2", 0, null, null, "pkg2", "auth2"));
+        p2.add(new PeopleModels.Person("k2", null, "User2", 0, false, null, null, "pkg2", "auth2"));
 
         when(mMockQuerier.queryCachedOnly(eq(dir1), any(Uri.class), eq(args1)))
                 .thenReturn(new PeopleModels.PersonQueryResult(p1));
@@ -163,9 +163,9 @@ public class PeopleDirectoryQueryDispatcherTest {
         targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir2, new Bundle()));
 
         List<PeopleModels.Person> p1 = new ArrayList<>();
-        p1.add(new PeopleModels.Person("k1", null, "User1", 0, null, null, "pkg1", "auth1"));
+        p1.add(new PeopleModels.Person("k1", null, "User1", 0, false, null, null, "pkg1", "auth1"));
         List<PeopleModels.Person> p2 = new ArrayList<>();
-        p2.add(new PeopleModels.Person("k2", null, "User2", 0, null, null, "pkg2", "auth2"));
+        p2.add(new PeopleModels.Person("k2", null, "User2", 0, false, null, null, "pkg2", "auth2"));
 
         // Setup cache misses
         when(mMockQuerier.queryCachedOnly(any(), any(), any())).thenReturn(null);
@@ -227,9 +227,9 @@ public class PeopleDirectoryQueryDispatcherTest {
         targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir2, new Bundle()));
 
         List<PeopleModels.Person> p1 = new ArrayList<>();
-        p1.add(new PeopleModels.Person("k1", null, "User1", 0, null, null, "pkg1", "auth1"));
+        p1.add(new PeopleModels.Person("k1", null, "User1", 0, false, null, null, "pkg1", "auth1"));
         List<PeopleModels.Person> p2 = new ArrayList<>();
-        p2.add(new PeopleModels.Person("k2", null, "User2", 0, null, null, "pkg2", "auth2"));
+        p2.add(new PeopleModels.Person("k2", null, "User2", 0, false, null, null, "pkg2", "auth2"));
 
         // dir1 is cache hit, dir2 is cache miss
         when(mMockQuerier.queryCachedOnly(eq(dir1), any(), any()))

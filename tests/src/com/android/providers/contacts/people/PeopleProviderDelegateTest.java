@@ -111,6 +111,7 @@ public class PeopleProviderDelegateTest {
     private static final String TEST_AUTHORITY_2 = "com.test.provider2";
     private static final String TEST_PACKAGE_2 = "com.test.package2";
     private static final long TEST_DEBOUNCE_DELAY_MS = 500;
+    private static final String DEFAULT_CLIENT_PACKAGE = "com.example.client";
 
     private MockContentResolver mResolver;
     private IsolatedContext mContext;
@@ -164,7 +165,7 @@ public class PeopleProviderDelegateTest {
         mockPermissionCheckerManager();
         Context targetContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
         mResolver = new MockContentResolver();
-        mPackageManager = new FakePackageManager();
+        mPackageManager = new FakePackageManager(targetContext.getPackageName());
 
         targetContext.deleteDatabase("test." + PeopleCacheDbHelper.DATABASE_NAME);
         targetContext.deleteDatabase("test.people_directory.db");
@@ -193,8 +194,9 @@ public class PeopleProviderDelegateTest {
         mFakeEmails = new ArrayList<>();
         mHasReadContactsPermission = true;
         mHasManageContactsPermission = true;
+        mPackageManager.setVisiblePackages(
+                DEFAULT_CLIENT_PACKAGE, Set.of(TEST_PACKAGE_1, TEST_PACKAGE_2));
     }
-
 
     private void startDelegate() {
         CallLogsReader callLogsReader = new FakeCallLogsReader(mResolver, mFakeCallLogItems);
@@ -260,7 +262,27 @@ public class PeopleProviderDelegateTest {
         startDelegate();
         waitForDirectories(1);
         Uri uri = PeopleContract.Directory.CONTENT_URI;
-        try (Cursor result = mDelegate.query(uri, null, null, null)) {
+        try (Cursor result = mDelegate.query(DEFAULT_CLIENT_PACKAGE, uri, null, null, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(1);
+            List<String> authorities =
+                    getColumnValues(result, PeopleContract.Directory.DIRECTORY_AUTHORITY);
+            assertThat(authorities).containsExactly(TEST_AUTHORITY_1);
+        }
+    }
+
+    @Test
+    public void testQuery_directories_filteredByVisibility() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        setupFakePeopleDirectory(TEST_AUTHORITY_2, TEST_PACKAGE_2, null);
+        startDelegate();
+        waitForDirectories(2);
+
+        // Caller DEFAULT_CLIENT_PACKAGE can only see TEST_PACKAGE_1
+        mPackageManager.setVisiblePackages(DEFAULT_CLIENT_PACKAGE, Set.of(TEST_PACKAGE_1));
+
+        Uri uri = PeopleContract.Directory.CONTENT_URI;
+        try (Cursor result = mDelegate.query(DEFAULT_CLIENT_PACKAGE, uri, null, null, null)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(1);
             List<String> authorities =
@@ -429,7 +451,7 @@ public class PeopleProviderDelegateTest {
                         .build();
         assertThrows(
                 IllegalArgumentException.class,
-                () -> mDelegate.query(invalidUri, null, null, null));
+                () -> mDelegate.query(DEFAULT_CLIENT_PACKAGE, invalidUri, null, null, null));
     }
 
     @Test
@@ -438,7 +460,117 @@ public class PeopleProviderDelegateTest {
         Uri invalidUri = Uri.parse("content://" + PeopleContract.AUTHORITY + "/invalid_path");
         assertThrows(
                 IllegalArgumentException.class,
-                () -> mDelegate.query(invalidUri, null, null, null));
+                () -> mDelegate.query(DEFAULT_CLIENT_PACKAGE, invalidUri, null, null, null));
+    }
+
+    @Test
+    public void testQuery_persons_allowedByVisibility() throws Exception {
+        MatrixCursor cursor =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_1",
+                            "User One",
+                            "lookup_key_1",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, cursor);
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup_key_1"))
+                        .build();
+
+        // Caller DEFAULT_CLIENT_PACKAGE CAN see TEST_PACKAGE_1
+        mPackageManager.setVisiblePackages(DEFAULT_CLIENT_PACKAGE, Set.of(TEST_PACKAGE_1));
+
+        try (Cursor result =
+                queryAndWaitForNotification(DEFAULT_CLIENT_PACKAGE, queryUri, queryArgs)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(1);
+            List<String> names = getColumnValues(result, "display_name");
+            assertThat(names).containsExactly("User One");
+        }
+    }
+
+    @Test
+    public void testQuery_persons_invisible_returnsEmptyCursor() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup_key_1"))
+                        .build();
+
+        // Caller DEFAULT_CLIENT_PACKAGE cannot see TEST_PACKAGE_1 (visible packages is empty)
+        mPackageManager.setVisiblePackages(DEFAULT_CLIENT_PACKAGE, Collections.emptySet());
+
+        try (Cursor result =
+                mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(0);
+        }
+    }
+
+    @Test
+    public void testQuery_groups_allowedByVisibility() throws Exception {
+        MatrixCursor cursor =
+                createCursor(
+                        PeopleModels.GROUP_PROJECTION,
+                        new Object[] {
+                            "group_key_1",
+                            "Group One",
+                            "group_key_1",
+                            PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, cursor);
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri queryUri = PeopleContract.Groups.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Groups.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("group_key_1"))
+                        .build();
+
+        // Caller DEFAULT_CLIENT_PACKAGE CAN see TEST_PACKAGE_1
+        mPackageManager.setVisiblePackages(DEFAULT_CLIENT_PACKAGE, Set.of(TEST_PACKAGE_1));
+
+        try (Cursor result =
+                queryAndWaitForNotification(DEFAULT_CLIENT_PACKAGE, queryUri, queryArgs)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(1);
+            List<String> names = getColumnValues(result, "display_name");
+            assertThat(names).containsExactly("Group One");
+        }
+    }
+
+    @Test
+    public void testQuery_groups_invisible_returnsEmptyCursor() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri queryUri = PeopleContract.Groups.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Groups.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("group_key_1"))
+                        .build();
+
+        // Caller DEFAULT_CLIENT_PACKAGE cannot see TEST_PACKAGE_1 (visible packages is empty)
+        mPackageManager.setVisiblePackages(DEFAULT_CLIENT_PACKAGE, Collections.emptySet());
+
+        try (Cursor result =
+                mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(0);
+        }
     }
 
     @Test
@@ -610,7 +742,8 @@ public class PeopleProviderDelegateTest {
                         PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
                         PendingIntent.class);
         assertThat(pendingIntent).isNotNull();
-        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+        InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation()
                 .adoptShellPermissionIdentity("android.permission.GET_INTENT_SENDER_INTENT");
         try {
             Intent intent = pendingIntent.getIntent();
@@ -618,9 +751,78 @@ public class PeopleProviderDelegateTest {
             assertThat(intent.getParcelableExtra(Intent.EXTRA_REFERRER, Uri.class))
                     .isEqualTo(Uri.parse("android-app://com.example.client"));
         } finally {
-            InstrumentationRegistry.getInstrumentation().getUiAutomation()
+            InstrumentationRegistry.getInstrumentation()
+                    .getUiAutomation()
                     .dropShellPermissionIdentity();
         }
+    }
+
+    @Test
+    public void testCall_createInteractionIntent_rejectedByVisibility() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        // Caller DEFAULT_CLIENT_PACKAGE cannot see TEST_PACKAGE_1 (visible packages is empty)
+        mPackageManager.setVisiblePackages(DEFAULT_CLIENT_PACKAGE, Collections.emptySet());
+
+        IllegalArgumentException e =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                mDelegate.call(
+                                        DEFAULT_CLIENT_PACKAGE,
+                                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                                        null,
+                                        extras));
+        assertThat(e.getMessage())
+                .isEqualTo(
+                        "Target package '"
+                                + TEST_PACKAGE_1
+                                + "' is not a recognized People Directory app.");
+    }
+
+    @Test
+    public void testCall_appNotRegistered_throwsIllegalArgumentException() {
+        startDelegate();
+        // TEST_PACKAGE_1 is NOT registered via setupFakePeopleDirectory
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        IllegalArgumentException e =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                mDelegate.call(
+                                        "com.example.client",
+                                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                                        null,
+                                        extras));
+        assertThat(e.getMessage())
+                .isEqualTo(
+                        "Target package '"
+                                + TEST_PACKAGE_1
+                                + "' is not a recognized People Directory app.");
     }
 
     @Test
@@ -653,7 +855,8 @@ public class PeopleProviderDelegateTest {
                         PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
                         PendingIntent.class);
         assertThat(pendingIntent).isNotNull();
-        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+        InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation()
                 .adoptShellPermissionIdentity("android.permission.GET_INTENT_SENDER_INTENT");
         try {
             Intent intent = pendingIntent.getIntent();
@@ -661,7 +864,8 @@ public class PeopleProviderDelegateTest {
             assertThat(intent.getParcelableExtra(Intent.EXTRA_REFERRER, Uri.class))
                     .isEqualTo(Uri.parse("android-app://com.example.client"));
         } finally {
-            InstrumentationRegistry.getInstrumentation().getUiAutomation()
+            InstrumentationRegistry.getInstrumentation()
+                    .getUiAutomation()
                     .dropShellPermissionIdentity();
         }
     }
@@ -679,32 +883,6 @@ public class PeopleProviderDelegateTest {
                         .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
                         .addLookupQuery(TEST_PACKAGE_2, List.of("lookup-456"))
                         .build();
-        Bundle extras = new Bundle();
-        extras.putString(
-                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
-                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
-        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
-
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        mDelegate.call(
-                                "com.example.client",
-                                PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
-                                null,
-                                extras));
-    }
-
-    @Test
-    public void testCall_appNotRegistered_throwsIllegalArgumentException() {
-        startDelegate();
-        // TEST_PACKAGE_1 is NOT registered via setupFakePeopleDirectory
-
-        Bundle queryArgs =
-                new PeopleContract.Persons.Query.Builder()
-                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
-                        .build();
-
         Bundle extras = new Bundle();
         extras.putString(
                 PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
@@ -948,7 +1126,12 @@ public class PeopleProviderDelegateTest {
         int retries = 50;
         while (retries > 0) {
             try (Cursor c =
-                    mDelegate.query(PeopleContract.Directory.CONTENT_URI, null, null, null)) {
+                    mDelegate.query(
+                            DEFAULT_CLIENT_PACKAGE,
+                            PeopleContract.Directory.CONTENT_URI,
+                            null,
+                            null,
+                            null)) {
                 if (c != null && c.getCount() >= expectedCount) return;
             }
             Thread.sleep(100);
@@ -968,8 +1151,9 @@ public class PeopleProviderDelegateTest {
         mPackageManager.addProvider(info);
 
         ComponentName componentName = new ComponentName(packageName, info.name);
-        Property property = new Property(
-                PeopleContract.Directory.DIRECTORY_PROPERTY, true, packageName, info.name);
+        Property property =
+                new Property(
+                        PeopleContract.Directory.DIRECTORY_PROPERTY, true, packageName, info.name);
         mPackageManager.addProperty(componentName, property);
 
         FakePeopleDirectory provider = new FakePeopleDirectory();
@@ -980,9 +1164,28 @@ public class PeopleProviderDelegateTest {
     }
 
     private static class FakePackageManager extends MockPackageManager {
+        private final String mSelfPackageName;
         private final List<PackageInfo> mPackages = new ArrayList<>();
         private final Map<ComponentName, Property> mProperties = new HashMap<>();
+        private final Map<String, Set<String>> mVisiblePackagesMap = new HashMap<>();
         private boolean mResolveIntentActivitiesSucceeds = true;
+
+        FakePackageManager(String selfPackageName) {
+            mSelfPackageName = selfPackageName;
+        }
+
+        void setVisiblePackages(String callingPackage, Set<String> visiblePackages) {
+            mVisiblePackagesMap.put(callingPackage, new HashSet<>(visiblePackages));
+        }
+
+        @Override
+        public boolean canPackageQuery(String sourcePackageName, String targetPackageName) {
+            if (sourcePackageName.equals(mSelfPackageName)) {
+                return true;
+            }
+            Set<String> visible = mVisiblePackagesMap.get(sourcePackageName);
+            return visible != null && visible.contains(targetPackageName);
+        }
 
         void addProperty(ComponentName componentName, Property property) {
             mProperties.put(componentName, property);
@@ -995,7 +1198,8 @@ public class PeopleProviderDelegateTest {
             if (property != null && property.getName().equals(propertyName)) {
                 return property;
             }
-            throw new NameNotFoundException("Property " + propertyName + " not found for " + componentName);
+            throw new NameNotFoundException(
+                    "Property " + propertyName + " not found for " + componentName);
         }
 
         void setResolveIntentActivitiesSucceeds(boolean succeeds) {
@@ -1112,6 +1316,12 @@ public class PeopleProviderDelegateTest {
 
     private Cursor queryAndWaitForNotification(Uri uri, Bundle args, int expectedInitialCount)
             throws InterruptedException {
+        return queryAndWaitForNotification(DEFAULT_CLIENT_PACKAGE, uri, args, expectedInitialCount);
+    }
+
+    private Cursor queryAndWaitForNotification(
+            String callingPackage, Uri uri, Bundle args, int expectedInitialCount)
+            throws InterruptedException {
         CountDownLatch latch = new CountDownLatch(1);
         doAnswer(
                         invocation -> {
@@ -1122,22 +1332,32 @@ public class PeopleProviderDelegateTest {
                 .notifyDependents(any(), any());
 
         // The first query would only get cache result (empty) and trigger backfill
-        try (Cursor result = mDelegate.query(uri, null, args, null)) {
+        try (Cursor result = mDelegate.query(callingPackage, uri, null, args, null)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(expectedInitialCount);
         }
 
         // The second query would get the backfilled result
         assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
-        return mDelegate.query(uri, null, args, null);
+        return mDelegate.query(callingPackage, uri, null, args, null);
     }
 
     private Cursor queryAndWaitForNotification(Uri uri, Bundle args) throws InterruptedException {
         return queryAndWaitForNotification(uri, args, 0);
     }
 
+    private Cursor queryAndWaitForNotification(String callingPackage, Uri uri, Bundle args)
+            throws InterruptedException {
+        return queryAndWaitForNotification(callingPackage, uri, args, 0);
+    }
+
     private void queryAndAssertNoBackfill(Uri uri, Bundle args, int expectedCount) {
-        try (Cursor result = mDelegate.query(uri, null, args, null)) {
+        queryAndAssertNoBackfill(DEFAULT_CLIENT_PACKAGE, uri, args, expectedCount);
+    }
+
+    private void queryAndAssertNoBackfill(
+            String callingPackage, Uri uri, Bundle args, int expectedCount) {
+        try (Cursor result = mDelegate.query(callingPackage, uri, null, args, null)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(expectedCount);
         }

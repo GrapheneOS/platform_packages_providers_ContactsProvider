@@ -203,7 +203,12 @@ public class PeopleProvider extends ContentProvider {
             @Nullable String[] projection,
             @Nullable Bundle queryArgs,
             @Nullable CancellationSignal cancellationSignal) {
-        return mDelegate.query(uri, projection, queryArgs, cancellationSignal);
+        String callingPackage = getCallingPackage();
+        if (callingPackage == null) {
+            Log.e(TAG, "query() failed: cannot resolve calling package name");
+            return null;
+        }
+        return mDelegate.query(callingPackage, uri, projection, queryArgs, cancellationSignal);
     }
 
     @Override

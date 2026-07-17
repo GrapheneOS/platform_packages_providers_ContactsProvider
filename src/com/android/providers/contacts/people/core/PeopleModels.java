@@ -34,6 +34,7 @@ public final class PeopleModels {
         PeopleContract.Persons.PHOTO_URI,
         PeopleContract.Persons.DISPLAY_NAME,
         PeopleContract.Persons.CAPABILITY,
+        PeopleContract.Persons.IS_KNOWN,
         PeopleContract.QUERY_ARG_SELECTION_VALUE,
         PeopleContract.QUERY_ARG_SELECTION_TYPE
     };
@@ -58,6 +59,7 @@ public final class PeopleModels {
             @Nullable String photoUri,
             @Nullable String displayName,
             int capability,
+            boolean isKnown,
             @NonNull String selectionValue,
             @NonNull String selectionType,
             @NonNull String packageName,
@@ -102,6 +104,7 @@ public final class PeopleModels {
         int photoUriIdx = cursor.getColumnIndex(PeopleContract.Persons.PHOTO_URI);
         int displayNameIdx = cursor.getColumnIndex(PeopleContract.Persons.DISPLAY_NAME);
         int capabilityIdx = cursor.getColumnIndex(PeopleContract.Persons.CAPABILITY);
+        int isKnownIdx = cursor.getColumnIndex(PeopleContract.Persons.IS_KNOWN);
         int valueIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE);
         int typeIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_TYPE);
 
@@ -138,6 +141,10 @@ public final class PeopleModels {
                     capabilityIdx != -1 && !cursor.isNull(capabilityIdx)
                             ? cursor.getInt(capabilityIdx)
                             : 0;
+            boolean isKnown =
+                    isKnownIdx != -1 && !cursor.isNull(isKnownIdx)
+                            ? cursor.getInt(isKnownIdx) != 0
+                            : false;
             String value = cursor.getString(valueIdx);
             String type = cursor.getString(typeIdx);
 
@@ -147,6 +154,7 @@ public final class PeopleModels {
                             photoUri,
                             displayName,
                             capability,
+                            isKnown,
                             value,
                             type,
                             packageName,
@@ -234,6 +242,7 @@ public final class PeopleModels {
                             case PeopleContract.Persons.PHOTO_URI -> p.photoUri();
                             case PeopleContract.Persons.DISPLAY_NAME -> p.displayName();
                             case PeopleContract.Persons.CAPABILITY -> p.capability();
+                            case PeopleContract.Persons.IS_KNOWN -> p.isKnown() ? 1 : 0;
                             case PeopleContract.QUERY_ARG_SELECTION_VALUE -> p.selectionValue();
                             case PeopleContract.QUERY_ARG_SELECTION_TYPE -> p.selectionType();
                             case PeopleContract.Directory.DIRECTORY_AUTHORITY ->
