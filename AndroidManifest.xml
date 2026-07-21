@@ -59,6 +59,7 @@
             android:multiprocess="false"
             android:exported="true"
             android:grantUriPermissions="true"
+            android:forceUriPermissions="true"
             android:visibleToInstantApps="true">
             <path-permission
                     android:pathPrefix="/search_suggest_query"
