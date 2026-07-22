@@ -21,8 +21,12 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.provider.PeopleContract;
 import android.util.Log;
+
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.BiFunction;
 
 /** Models for People Directory query results. */
 public final class PeopleModels {
@@ -49,8 +53,7 @@ public final class PeopleModels {
 
     /** Projection for querying Directories. */
     public static final String[] DIRECTORY_PROJECTION = {
-        PeopleContract.Directory.DIRECTORY_AUTHORITY,
-        PeopleContract.Directory.PACKAGE_NAME
+        PeopleContract.Directory.DIRECTORY_AUTHORITY, PeopleContract.Directory.PACKAGE_NAME
     };
 
     /** Represents a Person retrieved from a People Directory. */
@@ -96,11 +99,10 @@ public final class PeopleModels {
             @NonNull Cursor cursor,
             @NonNull String packageName,
             @NonNull String directoryAuthority) {
+        validateRequiredColumns(cursor, PERSON_PROJECTION);
+
         List<Person> list = new ArrayList<>();
         int lookupKeyIdx = cursor.getColumnIndex(PeopleContract.Persons.LOOKUP_KEY);
-        if (lookupKeyIdx == -1) {
-            return list;
-        }
         int photoUriIdx = cursor.getColumnIndex(PeopleContract.Persons.PHOTO_URI);
         int displayNameIdx = cursor.getColumnIndex(PeopleContract.Persons.DISPLAY_NAME);
         int capabilityIdx = cursor.getColumnIndex(PeopleContract.Persons.CAPABILITY);
@@ -110,57 +112,41 @@ public final class PeopleModels {
 
         int initialPosition = cursor.getPosition();
         cursor.moveToPosition(-1);
-        while (cursor.moveToNext()) {
-            if (cursor.isNull(lookupKeyIdx)) {
-                // If code reaches here, it means there is a cache hit for a query with an empty
-                // result, we can skip this row.
-                continue;
+        try {
+            while (cursor.moveToNext()) {
+                if (cursor.isNull(lookupKeyIdx)) {
+                    // If code reaches here, it means there is a cache hit for a query with an empty
+                    // result, we can skip this row.
+                    continue;
+                }
+                if (cursor.isNull(valueIdx) || cursor.isNull(typeIdx)) {
+                    Log.e(TAG, "Required column is null in cursor row for Person, skipping.");
+                    continue;
+                }
+
+                String lookupKey = cursor.getString(lookupKeyIdx);
+                String photoUri = getStringOrNull(cursor, photoUriIdx);
+                String displayName = getStringOrNull(cursor, displayNameIdx);
+                int capability = getIntOrDefault(cursor, capabilityIdx, 0);
+                boolean isKnown = getBooleanOrDefault(cursor, isKnownIdx, false);
+                String value = cursor.getString(valueIdx);
+                String type = cursor.getString(typeIdx);
+
+                list.add(
+                        new Person(
+                                lookupKey,
+                                photoUri,
+                                displayName,
+                                capability,
+                                isKnown,
+                                value,
+                                type,
+                                packageName,
+                                directoryAuthority));
             }
-            String lookupKey = cursor.getString(lookupKeyIdx);
-
-            String photoUri =
-                    photoUriIdx != -1 && !cursor.isNull(photoUriIdx)
-                            ? cursor.getString(photoUriIdx)
-                            : null;
-
-            if (valueIdx == -1
-                    || cursor.isNull(valueIdx)
-                    || typeIdx == -1
-                    || cursor.isNull(typeIdx)) {
-                Log.e(
-                        TAG,
-                        "Required column is null or missing in cursor row for Person, skipping.");
-                continue;
-            }
-
-            String displayName =
-                    displayNameIdx != -1 && !cursor.isNull(displayNameIdx)
-                            ? cursor.getString(displayNameIdx)
-                            : null;
-            int capability =
-                    capabilityIdx != -1 && !cursor.isNull(capabilityIdx)
-                            ? cursor.getInt(capabilityIdx)
-                            : 0;
-            boolean isKnown =
-                    isKnownIdx != -1 && !cursor.isNull(isKnownIdx)
-                            ? cursor.getInt(isKnownIdx) != 0
-                            : false;
-            String value = cursor.getString(valueIdx);
-            String type = cursor.getString(typeIdx);
-
-            list.add(
-                    new Person(
-                            lookupKey,
-                            photoUri,
-                            displayName,
-                            capability,
-                            isKnown,
-                            value,
-                            type,
-                            packageName,
-                            directoryAuthority));
+        } finally {
+            cursor.moveToPosition(initialPosition);
         }
-        cursor.moveToPosition(initialPosition);
         return list;
     }
 
@@ -177,45 +163,45 @@ public final class PeopleModels {
             @NonNull Cursor cursor,
             @NonNull String packageName,
             @NonNull String directoryAuthority) {
+        validateRequiredColumns(cursor, GROUP_PROJECTION);
+
         List<Group> list = new ArrayList<>();
         int lookupKeyIdx = cursor.getColumnIndex(PeopleContract.Groups.LOOKUP_KEY);
-        if (lookupKeyIdx == -1) {
-            return list;
-        }
         int displayNameIdx = cursor.getColumnIndex(PeopleContract.Groups.DISPLAY_NAME);
         int valueIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE);
         int typeIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_TYPE);
 
         int initialPosition = cursor.getPosition();
         cursor.moveToPosition(-1);
-        while (cursor.moveToNext()) {
-            if (cursor.isNull(lookupKeyIdx)) {
-                // If code reaches here, it means there is a cache hit for a query with an empty
-                // result, we can skip this row.
-                continue;
+        try {
+            while (cursor.moveToNext()) {
+                if (cursor.isNull(lookupKeyIdx)) {
+                    // If code reaches here, it means there is a cache hit for a query with an empty
+                    // result, we can skip this row.
+                    continue;
+                }
+                if (cursor.isNull(valueIdx) || cursor.isNull(typeIdx)) {
+                    Log.e(TAG, "Required column is null in cursor row for Group, skipping.");
+                    continue;
+                }
+
+                String lookupKey = cursor.getString(lookupKeyIdx);
+                String displayName = getStringOrNull(cursor, displayNameIdx);
+                String value = cursor.getString(valueIdx);
+                String type = cursor.getString(typeIdx);
+
+                list.add(
+                        new Group(
+                                lookupKey,
+                                displayName,
+                                value,
+                                type,
+                                packageName,
+                                directoryAuthority));
             }
-            String lookupKey = cursor.getString(lookupKeyIdx);
-
-            if (valueIdx == -1
-                    || cursor.isNull(valueIdx)
-                    || typeIdx == -1
-                    || cursor.isNull(typeIdx)) {
-                Log.e(TAG, "Required column is null or missing in cursor row for Group, skipping.");
-                continue;
-            }
-
-            String displayName =
-                    displayNameIdx != -1 && !cursor.isNull(displayNameIdx)
-                            ? cursor.getString(displayNameIdx)
-                            : null;
-            String value = cursor.getString(valueIdx);
-            String type = cursor.getString(typeIdx);
-
-            list.add(
-                    new Group(
-                            lookupKey, displayName, value, type, packageName, directoryAuthority));
+        } finally {
+            cursor.moveToPosition(initialPosition);
         }
-        cursor.moveToPosition(initialPosition);
         return list;
     }
 
@@ -229,31 +215,25 @@ public final class PeopleModels {
     @NonNull
     public static MatrixCursor convertPersonsToCursor(
             @Nullable List<Person> persons, @Nullable String[] projection) {
-        String[] actualProjection = projection != null ? projection : PERSON_PROJECTION;
-        MatrixCursor cursor = new MatrixCursor(actualProjection);
-        if (persons == null) return cursor;
-        for (Person p : persons) {
-            Object[] row = new Object[actualProjection.length];
-            for (int i = 0; i < actualProjection.length; i++) {
-                String col = actualProjection[i];
-                row[i] =
-                        switch (col) {
-                            case PeopleContract.Persons.LOOKUP_KEY -> p.lookupKey();
-                            case PeopleContract.Persons.PHOTO_URI -> p.photoUri();
-                            case PeopleContract.Persons.DISPLAY_NAME -> p.displayName();
-                            case PeopleContract.Persons.CAPABILITY -> p.capability();
-                            case PeopleContract.Persons.IS_KNOWN -> p.isKnown() ? 1 : 0;
-                            case PeopleContract.QUERY_ARG_SELECTION_VALUE -> p.selectionValue();
-                            case PeopleContract.QUERY_ARG_SELECTION_TYPE -> p.selectionType();
+        return convertToCursor(
+                persons,
+                projection,
+                PERSON_PROJECTION,
+                (person, column) ->
+                        switch (column) {
+                            case PeopleContract.Persons.LOOKUP_KEY -> person.lookupKey();
+                            case PeopleContract.Persons.PHOTO_URI -> person.photoUri();
+                            case PeopleContract.Persons.DISPLAY_NAME -> person.displayName();
+                            case PeopleContract.Persons.CAPABILITY -> person.capability();
+                            case PeopleContract.Persons.IS_KNOWN -> person.isKnown() ? 1 : 0;
+                            case PeopleContract.QUERY_ARG_SELECTION_VALUE ->
+                                    person.selectionValue();
+                            case PeopleContract.QUERY_ARG_SELECTION_TYPE -> person.selectionType();
                             case PeopleContract.Directory.DIRECTORY_AUTHORITY ->
-                                    p.directoryAuthority();
-                            case PeopleContract.Directory.PACKAGE_NAME -> p.packageName();
+                                    person.directoryAuthority();
+                            case PeopleContract.Directory.PACKAGE_NAME -> person.packageName();
                             default -> null;
-                        };
-            }
-            cursor.addRow(row);
-        }
-        return cursor;
+                        });
     }
 
     /**
@@ -266,27 +246,61 @@ public final class PeopleModels {
     @NonNull
     public static MatrixCursor convertGroupsToCursor(
             @Nullable List<Group> groups, @Nullable String[] projection) {
-        String[] actualProjection = projection != null ? projection : GROUP_PROJECTION;
-        MatrixCursor cursor = new MatrixCursor(actualProjection);
-        if (groups == null) return cursor;
-        for (Group g : groups) {
-            Object[] row = new Object[actualProjection.length];
-            for (int i = 0; i < actualProjection.length; i++) {
-                String col = actualProjection[i];
-                row[i] =
-                        switch (col) {
-                            case PeopleContract.Groups.LOOKUP_KEY -> g.lookupKey();
-                            case PeopleContract.Groups.DISPLAY_NAME -> g.displayName();
-                            case PeopleContract.QUERY_ARG_SELECTION_VALUE -> g.selectionValue();
-                            case PeopleContract.QUERY_ARG_SELECTION_TYPE -> g.selectionType();
+        return convertToCursor(
+                groups,
+                projection,
+                GROUP_PROJECTION,
+                (group, column) ->
+                        switch (column) {
+                            case PeopleContract.Groups.LOOKUP_KEY -> group.lookupKey();
+                            case PeopleContract.Groups.DISPLAY_NAME -> group.displayName();
+                            case PeopleContract.QUERY_ARG_SELECTION_VALUE -> group.selectionValue();
+                            case PeopleContract.QUERY_ARG_SELECTION_TYPE -> group.selectionType();
                             case PeopleContract.Directory.DIRECTORY_AUTHORITY ->
-                                    g.directoryAuthority();
-                            case PeopleContract.Directory.PACKAGE_NAME -> g.packageName();
+                                    group.directoryAuthority();
+                            case PeopleContract.Directory.PACKAGE_NAME -> group.packageName();
                             default -> null;
-                        };
+                        });
+    }
+
+    @NonNull
+    private static <T> MatrixCursor convertToCursor(
+            @Nullable List<T> items,
+            @Nullable String[] projection,
+            @NonNull String[] defaultProjection,
+            @NonNull BiFunction<T, String, Object> columnMapper) {
+        String[] actualProjection = Objects.requireNonNullElse(projection, defaultProjection);
+        MatrixCursor cursor = new MatrixCursor(actualProjection);
+        if (items != null) {
+            for (T item : items) {
+                Object[] row = new Object[actualProjection.length];
+                Arrays.setAll(row, i -> columnMapper.apply(item, actualProjection[i]));
+                cursor.addRow(row);
             }
-            cursor.addRow(row);
         }
         return cursor;
+    }
+
+    private static void validateRequiredColumns(
+            @NonNull Cursor cursor, @NonNull String[] requiredColumns) {
+        for (String column : requiredColumns) {
+            if (cursor.getColumnIndex(column) == -1) {
+                throw new IllegalArgumentException("Missing required column: " + column);
+            }
+        }
+    }
+
+    @Nullable
+    private static String getStringOrNull(@NonNull Cursor cursor, int columnIndex) {
+        return cursor.isNull(columnIndex) ? null : cursor.getString(columnIndex);
+    }
+
+    private static int getIntOrDefault(@NonNull Cursor cursor, int columnIndex, int defaultValue) {
+        return cursor.isNull(columnIndex) ? defaultValue : cursor.getInt(columnIndex);
+    }
+
+    private static boolean getBooleanOrDefault(
+            @NonNull Cursor cursor, int columnIndex, boolean defaultValue) {
+        return cursor.isNull(columnIndex) ? defaultValue : cursor.getInt(columnIndex) != 0;
     }
 }
