@@ -140,20 +140,7 @@ public class PeopleProviderDelegateTest {
     private boolean mHasReadContactsPermission = true;
     private boolean mHasManageContactsPermission = true;
 
-    private static final String[] FULL_PROJECTION = {
-        "lookup_key",
-        "display_name",
-        PeopleContract.QUERY_ARG_SELECTION_VALUE,
-        PeopleContract.QUERY_ARG_SELECTION_TYPE
-    };
-
-    private static final String[] BATCH_PROJECTION = {
-        "lookup_key",
-        "display_name",
-        PeopleContract.Directory.DIRECTORY_AUTHORITY,
-        PeopleContract.QUERY_ARG_SELECTION_VALUE,
-        PeopleContract.QUERY_ARG_SELECTION_TYPE
-    };
+    private static final String[] FULL_PROJECTION = PeopleModels.PERSON_PROJECTION;
 
     @Before
     public void setUp() throws Exception {
@@ -298,7 +285,10 @@ public class PeopleProviderDelegateTest {
                         FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_1",
+                            null,
                             "User One",
+                            0,
+                            0,
                             "lookup_key_1",
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
                         });
@@ -309,7 +299,10 @@ public class PeopleProviderDelegateTest {
                         FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_2",
+                            null,
                             "User Two",
+                            0,
+                            0,
                             "lookup_key_2",
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
                         });
@@ -340,7 +333,10 @@ public class PeopleProviderDelegateTest {
                         FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_1",
+                            null,
                             "Healthy User",
+                            0,
+                            0,
                             "lookup_key_1",
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
                         });
@@ -372,18 +368,22 @@ public class PeopleProviderDelegateTest {
     public void testQuery_batchQuery_combinesResultsFromMultipleProviders() throws Exception {
         MatrixCursor cursor1 =
                 createCursor(
-                        BATCH_PROJECTION,
+                        FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_1",
+                            null,
                             "name1",
-                            TEST_AUTHORITY_1,
+                            0,
+                            0,
                             "555-0001",
                             PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                         },
                         new Object[] {
                             "lookup_key_2",
+                            null,
                             "name2",
-                            TEST_AUTHORITY_1,
+                            0,
+                            0,
                             "555-0002",
                             PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                         });
@@ -391,18 +391,22 @@ public class PeopleProviderDelegateTest {
 
         MatrixCursor cursor2 =
                 createCursor(
-                        BATCH_PROJECTION,
+                        FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_3",
+                            null,
                             "name3",
-                            TEST_AUTHORITY_2,
+                            0,
+                            0,
                             "555-0003",
                             PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                         },
                         new Object[] {
                             "lookup_key_4",
+                            null,
                             "name4",
-                            TEST_AUTHORITY_2,
+                            0,
+                            0,
                             "555-0003",
                             PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
                         });
@@ -470,7 +474,10 @@ public class PeopleProviderDelegateTest {
                         FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_1",
+                            null,
                             "User One",
+                            0,
+                            0,
                             "lookup_key_1",
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
                         });
@@ -515,6 +522,75 @@ public class PeopleProviderDelegateTest {
                 mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, queryArgs, null)) {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(0);
+        }
+    }
+
+    @Test
+    public void testQuery_persons_withCustomProjection_returnsAuthorityAndPackage()
+            throws Exception {
+        MatrixCursor cursor =
+                createCursor(
+                        FULL_PROJECTION,
+                        new Object[] {
+                            "lookup_key_1",
+                            null,
+                            "User One",
+                            0,
+                            0,
+                            "lookup_key_1",
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                        });
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, cursor);
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup_key_1"))
+                        .build();
+
+        String[] projection =
+                new String[] {
+                    PeopleContract.Persons.DISPLAY_NAME,
+                    PeopleContract.Directory.DIRECTORY_AUTHORITY,
+                    PeopleContract.Directory.PACKAGE_NAME
+                };
+
+        CountDownLatch latch = new CountDownLatch(1);
+        doAnswer(
+                        invocation -> {
+                            latch.countDown();
+                            return null;
+                        })
+                .when(mMockNotificationDependencyManager)
+                .notifyDependents(any(), any());
+
+        // First query to trigger backfill (returns empty immediately)
+        try (Cursor result =
+                mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, projection, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(0);
+        }
+
+        // Wait for backfill to finish and notify
+        assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
+
+        // Second query to get the backfilled data from cache
+        try (Cursor result =
+                mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, projection, queryArgs, null)) {
+            assertThat(result).isNotNull();
+            assertThat(result.getCount()).isEqualTo(1);
+            assertThat(result.moveToFirst()).isTrue();
+            assertThat(getRowAsMap(result))
+                    .containsAtLeastEntriesIn(
+                            Map.of(
+                                    PeopleContract.Persons.DISPLAY_NAME,
+                                    "User One",
+                                    PeopleContract.Directory.DIRECTORY_AUTHORITY,
+                                    TEST_AUTHORITY_1,
+                                    PeopleContract.Directory.PACKAGE_NAME,
+                                    TEST_PACKAGE_1));
         }
     }
 
@@ -605,7 +681,10 @@ public class PeopleProviderDelegateTest {
                         FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_1",
+                            null,
                             "User One",
+                            0,
+                            0,
                             "lookup_key_1",
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
                         });
@@ -642,7 +721,10 @@ public class PeopleProviderDelegateTest {
                         FULL_PROJECTION,
                         new Object[] {
                             "lookup_key_prefetch_1",
+                            null,
                             "User Prefetched One",
+                            0,
+                            0,
                             "lookup_key_prefetch_1",
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
                         });
@@ -1120,6 +1202,15 @@ public class PeopleProviderDelegateTest {
             values.add(cursor.getString(index));
         }
         return values;
+    }
+
+    private Map<String, String> getRowAsMap(Cursor cursor) {
+        Map<String, String> map = new HashMap<>();
+        for (String col : cursor.getColumnNames()) {
+            int idx = cursor.getColumnIndex(col);
+            map.put(col, cursor.isNull(idx) ? null : cursor.getString(idx));
+        }
+        return map;
     }
 
     private void waitForDirectories(int expectedCount) throws Exception {

@@ -9297,6 +9297,30 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     }
 
     @Test
+    public void testDeleteReadOnlyDataRow() {
+        long rawContactId = RawContactUtil.createRawContact(mResolver);
+        Uri emailUri = insertEmail(rawContactId, "email");
+
+        storeValue(emailUri, Data.IS_READ_ONLY, "1");
+
+        // Deletion without sync adapter flag should fail
+        int numDeleted = mResolver.delete(emailUri, null, null);
+        assertEquals(0, numDeleted);
+        assertStoredValue(emailUri, Email.ADDRESS, "email");
+
+        // Deletion with sync adapter flag should succeed
+        Uri syncAdapterUri = emailUri.buildUpon()
+                .appendQueryParameter(ContactsContract.CALLER_IS_SYNCADAPTER, "1")
+                .build();
+        numDeleted = mResolver.delete(syncAdapterUri, null, null);
+        assertEquals(1, numDeleted);
+
+        Cursor c = mResolver.query(emailUri, null, null, null, null);
+        assertEquals(0, c.getCount());
+        c.close();
+    }
+
+    @Test
     public void testContactWithReadOnlyRawContact() {
         long rawContactId1 = RawContactUtil.createRawContact(mResolver);
         Uri rawContactUri1 = ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId1);
