@@ -228,7 +228,7 @@ public class PeopleProviderDelegateTest {
                         mQueryDispatcher,
                         () -> mPrefetchingQueue,
                         mDirectoryExecutor,
-                        TEST_DEBOUNCE_DELAY_MS);
+                        () -> TEST_DEBOUNCE_DELAY_MS);
         mDelegate.onCreate();
     }
 

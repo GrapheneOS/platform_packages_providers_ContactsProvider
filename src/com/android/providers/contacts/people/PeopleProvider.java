@@ -29,6 +29,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Trace;
+import android.provider.DeviceConfig;
 import android.provider.PeopleContract;
 import android.util.Log;
 
@@ -144,7 +145,10 @@ public class PeopleProvider extends ContentProvider {
                         queryDispatcher,
                         prefetchingQueueSupplier,
                         mDirectoryExecutor,
-                        DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS);
+                        () -> DeviceConfig.getLong(
+                                DeviceConfig.NAMESPACE_CONTACTS_PROVIDER,
+                                "discover_directories_debounce_delay_ms",
+                                DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS));
 
         return mDelegate.onCreate();
     }
