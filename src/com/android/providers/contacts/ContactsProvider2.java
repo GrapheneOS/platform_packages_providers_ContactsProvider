@@ -42,7 +42,6 @@ import android.app.AppOpsManager;
 import android.app.BroadcastOptions;
 import android.app.SearchManager;
 import android.app.compat.CompatChanges;
-import android.content.AttributionSource;
 import android.content.BroadcastReceiver;
 import android.content.ContentProvider;
 import android.content.ContentProviderOperation;
@@ -1716,31 +1715,6 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
         }
     };
-
-    @Override
-    public int checkUriPermission(@NonNull Uri uri, int uid, @Intent.AccessUriMode int modeFlags) {
-        final boolean readRequired = (modeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0;
-        if (readRequired) {
-            boolean hasRead = ContactsPermissions.hasPermissionOrAppOp(getContext(), READ_PERMISSION, -1, uid);
-            if (!hasRead) {
-                Log.w(TAG, "checkUriPermission: DENIED (missing READ_CONTACTS) for uid=" + uid
-                        + " on uri=" + uri);
-                return PackageManager.PERMISSION_DENIED;
-            }
-        }
-
-        final boolean writeRequired = (modeFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
-        if (writeRequired) {
-            boolean hasWrite = ContactsPermissions.hasPermissionOrAppOp(getContext(), WRITE_PERMISSION, -1, uid);
-            if (!hasWrite) {
-                Log.w(TAG, "checkUriPermission: DENIED (missing WRITE_CONTACTS) for uid=" + uid
-                        + " on uri=" + uri);
-                return PackageManager.PERMISSION_DENIED;
-            }
-        }
-
-        return PackageManager.PERMISSION_GRANTED;
-    }
 
     @Override
     public boolean onCreate() {

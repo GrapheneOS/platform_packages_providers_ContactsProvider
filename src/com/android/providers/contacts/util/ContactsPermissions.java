@@ -186,7 +186,7 @@ public class ContactsPermissions {
     }
 
     @SuppressWarnings("AndroidFrameworkRequiresPermission")
-    public static boolean hasPermissionOrAppOp(Context context, String permission, int pid,
+    private static boolean hasPermissionOrAppOp(Context context, String permission, int pid,
             int uid) {
         String[] packages = context.getPackageManager().getPackagesForUid(uid);
         if (packages == null || packages.length == 0) {
