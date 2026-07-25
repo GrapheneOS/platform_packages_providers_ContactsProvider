@@ -75,7 +75,7 @@ public class PeopleProviderDelegate {
     private final PeopleDirectoryPrefetcher mPrefetcher;
     private final ScheduledExecutorService mDirectoryExecutor;
     private final Object mDiscoverDirectoriesLock = new Object();
-    private final long mDiscoverDirectoriesDebounceDelayMs;
+    private final Supplier<Long> mDiscoverDirectoriesDebounceDelayMsSupplier;
     private Future<?> mDiscoverDirectoriesFuture;
     private final Supplier<PrefetchingQueue> mPrefetchingQueueSupplier;
     private PrefetchingQueue mPrefetchingQueue;
@@ -98,7 +98,7 @@ public class PeopleProviderDelegate {
             @NonNull PeopleDirectoryQueryDispatcher queryDispatcher,
             @NonNull Supplier<PrefetchingQueue> prefetchingQueueSupplier,
             @NonNull ScheduledExecutorService directoryExecutor,
-            long discoverDirectoriesDebounceDelayMs) {
+            @NonNull Supplier<Long> discoverDirectoriesDebounceDelayMsSupplier) {
         mContext = context;
         mDirectoryManager = directoryManager;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
@@ -108,7 +108,7 @@ public class PeopleProviderDelegate {
         mQueryDispatcher = queryDispatcher;
         mPrefetchingQueueSupplier = prefetchingQueueSupplier;
         mDirectoryExecutor = directoryExecutor;
-        mDiscoverDirectoriesDebounceDelayMs = discoverDirectoriesDebounceDelayMs;
+        mDiscoverDirectoriesDebounceDelayMsSupplier = discoverDirectoriesDebounceDelayMsSupplier;
     }
 
     private synchronized PrefetchingQueue getPrefetchingQueue() {
@@ -170,7 +170,7 @@ public class PeopleProviderDelegate {
                                                 + action
                                                 + "), rediscovering directories.");
                             }
-                            discoverDirectories(mDiscoverDirectoriesDebounceDelayMs);
+                            discoverDirectories(mDiscoverDirectoriesDebounceDelayMsSupplier.get());
                         }
                     }
                 };
