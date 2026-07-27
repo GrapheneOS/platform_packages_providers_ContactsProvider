@@ -57,7 +57,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.UserHandle;
 import android.os.UserManager;
-import android.permission.PermissionCheckerManager;
 import android.provider.BaseColumns;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.AggregationExceptions;
@@ -332,7 +331,6 @@ public class ContactsActor {
     }
 
     private TelecomManager mMockTelecomManager;
-    private PermissionCheckerManager mMockPermissionCheckerManager;
 
     /**
      * A context wrapper that reports a different user id.
@@ -388,9 +386,6 @@ public class ContactsActor {
                 if (Context.TELECOM_SERVICE.equals(name)) {
                     return mMockTelecomManager;
                 }
-                if (Context.PERMISSION_CHECKER_SERVICE.equals(name)) {
-                    return mMockPermissionCheckerManager;
-                }
                 // Use overallContext here; super.getSystemService() somehow won't return
                 // DevicePolicyManager.
                 return overallContext.getSystemService(name);
@@ -445,9 +440,6 @@ public class ContactsActor {
                 if (Context.TELECOM_SERVICE.equals(name)) {
                     return mMockTelecomManager;
                 }
-                if (Context.PERMISSION_CHECKER_SERVICE.equals(name)) {
-                    return mMockPermissionCheckerManager;
-                }
                 // Use overallContext here; super.getSystemService() somehow won't return
                 // DevicePolicyManager.
                 return overallContext.getSystemService(name);
@@ -490,38 +482,6 @@ public class ContactsActor {
             public Context getApplicationContext() {
                 return this;
             }
-
-            @Override
-            public int checkPermission(String permission, int pid, int uid) {
-                return targetContextWrapper.checkPermission(permission, pid, uid);
-            }
-
-            @Override
-            public int checkCallingPermission(String permission) {
-                return targetContextWrapper.checkCallingPermission(permission);
-            }
-
-            @Override
-            public int checkUriPermission(Uri uri, int pid, int uid, int modeFlags) {
-                return targetContextWrapper.checkUriPermission(uri, pid, uid, modeFlags);
-            }
-
-            @Override
-            public int checkCallingUriPermission(Uri uri, int modeFlags) {
-                return targetContextWrapper.checkCallingUriPermission(uri, modeFlags);
-            }
-
-            @Override
-            public int checkCallingOrSelfUriPermission(Uri uri, int modeFlags) {
-                return targetContextWrapper.checkCallingOrSelfUriPermission(uri, modeFlags);
-            }
-
-            @Override
-            public int checkUriPermission(Uri uri, String readPermission, String writePermission,
-                    int pid, int uid, int modeFlags) {
-                return targetContextWrapper.checkUriPermission(uri, readPermission, writePermission,
-                        pid, uid, modeFlags);
-            }
         };
 
         mMockAccountManager = new MockAccountManager(mProviderContext);
@@ -530,16 +490,6 @@ public class ContactsActor {
         mMockTelecomManager = Mockito.mock(TelecomManager.class);
         when(mMockTelecomManager.getDefaultDialerPackage()).thenReturn("");
         when(mMockTelecomManager.getSystemDialerPackage()).thenReturn("");
-        mMockPermissionCheckerManager = Mockito.mock(PermissionCheckerManager.class, invocation -> {
-            String methodName = invocation.getMethod().getName();
-            if ("checkPermission".equals(methodName)) {
-                String perm = (String) invocation.getArgument(0);
-                return mGrantedPermissions.contains(perm)
-                        ? PermissionCheckerManager.PERMISSION_GRANTED
-                        : PermissionCheckerManager.PERMISSION_HARD_DENIED;
-            }
-            return Mockito.RETURNS_DEFAULTS.answer(invocation);
-        });
         provider = addProvider(providerClass, authority);
     }
 
