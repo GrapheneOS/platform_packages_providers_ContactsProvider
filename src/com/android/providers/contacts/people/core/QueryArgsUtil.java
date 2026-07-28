@@ -190,4 +190,45 @@ public final class QueryArgsUtil {
         sb.append("]})");
         return sb.toString();
     }
+
+    /** Unpacks a queryArgs Bundle into a list of QueryParam records. */
+    @NeededForTesting
+    @NonNull
+    public static List<QueryParam> unpackQueries(@Nullable Bundle queryArgs) {
+        List<QueryParam> result = new ArrayList<>();
+        if (queryArgs == null) return result;
+        ArrayList<Bundle> queries =
+                queryArgs.getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class);
+        if (queries == null) return result;
+
+        for (Bundle queryBundle : queries) {
+            if (queryBundle == null) {
+                continue;
+            }
+            String type = queryBundle.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE);
+            String[] values = queryBundle.getStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE);
+            if (type != null && values != null) {
+                result.add(new QueryParam(type, Arrays.asList(values)));
+            }
+        }
+        return result;
+    }
+
+    /** Packs a list of QueryParam records into a queryArgs Bundle. */
+    @NeededForTesting
+    @NonNull
+    public static Bundle packQueries(@NonNull List<QueryParam> params) {
+        ArrayList<Bundle> queryList = new ArrayList<>(params.size());
+        for (QueryParam param : params) {
+            Bundle b = new Bundle();
+            b.putString(PeopleContract.QUERY_ARG_SELECTION_TYPE, param.type());
+            b.putStringArray(
+                    PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                    param.values().toArray(new String[0]));
+            queryList.add(b);
+        }
+        Bundle queryArgs = new Bundle();
+        queryArgs.putParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, queryList);
+        return queryArgs;
+    }
 }
