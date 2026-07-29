@@ -43,10 +43,12 @@ import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Bundle;
+import android.platform.test.annotations.EnableFlags;
 import android.platform.test.annotations.RequiresFlagsDisabled;
 import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
+import android.platform.test.flag.junit.SetFlagsRule;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.AggregationExceptions;
 import android.provider.ContactsContract.CommonDataKinds.Callable;
@@ -75,10 +77,13 @@ import android.provider.ContactsContract.PinnedPositions;
 import android.provider.ContactsContract.Profile;
 import android.provider.ContactsContract.ProviderStatus;
 import android.provider.ContactsContract.RawContacts;
+import android.provider.ContactsContract.RawContacts.DefaultAccount;
 import android.provider.ContactsContract.RawContactsEntity;
 import android.provider.ContactsContract.SearchSnippets;
 import android.provider.ContactsContract.Settings;
 import android.provider.ContactsContract.Settings.AccountAttributes;
+import android.provider.ContactsContract.SimAccount;
+import android.provider.ContactsContract.SimContacts;
 import android.provider.ContactsContract.StatusUpdates;
 import android.provider.ContactsContract.StreamItemPhotos;
 import android.provider.ContactsContract.StreamItems;
@@ -169,6 +174,8 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
 
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
+
+    @Rule public final SetFlagsRule mSetFlagsRule = new SetFlagsRule();
 
     private int mOldMinMatch1;
     private int mOldMinMatch2;
@@ -11118,4 +11125,312 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
         }
     }
 
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testAddSimAccount_noReadWritePerm_throwsSecException() {
+        mActor.addPermissions("android.contacts.permission.MANAGE_SIM_ACCOUNTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS",
+                "android.permission.WRITE_CONTACTS",
+                "android.permission.MANAGE_CONTACTS");
+
+        Bundle extras = new Bundle();
+        extras.putInt(SimContacts.KEY_SIM_SLOT_INDEX, 0);
+        extras.putInt(SimContacts.KEY_SIM_EF_TYPE, SimAccount.ADN_EF_TYPE);
+        extras.putString(SimContacts.KEY_ACCOUNT_NAME, "test_acc");
+        extras.putString(SimContacts.KEY_ACCOUNT_TYPE, "test_type");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                SimContacts.ADD_SIM_ACCOUNT_METHOD,
+                                null,
+                                extras));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testRemoveSimAccount_noReadWritePerm_throwsSecException() {
+        mActor.addPermissions("android.contacts.permission.MANAGE_SIM_ACCOUNTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS",
+                "android.permission.WRITE_CONTACTS",
+                "android.permission.MANAGE_CONTACTS");
+
+        Bundle extras = new Bundle();
+        extras.putInt(SimContacts.KEY_SIM_SLOT_INDEX, 0);
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                SimContacts.REMOVE_SIM_ACCOUNT_METHOD,
+                                null,
+                                extras));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testQueryEligibleDefaultAccounts_noReadWritePerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS",
+                "android.permission.WRITE_CONTACTS",
+                "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                DefaultAccount.QUERY_ELIGIBLE_DEFAULT_ACCOUNTS_METHOD,
+                                null,
+                                null));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testSetDefaultAccount_noReadWritePerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS",
+                "android.permission.WRITE_CONTACTS",
+                "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                Settings.SET_DEFAULT_ACCOUNT_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testSetDefaultAccountForNewContacts_noReadWritePerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS",
+                "android.permission.WRITE_CONTACTS",
+                "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                DefaultAccount.SET_DEFAULT_ACCOUNT_FOR_NEW_CONTACTS_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testMoveLocalContactsToCloudDefaultAccount_noWritePerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.WRITE_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                RawContacts.DefaultAccount
+                                        .MOVE_LOCAL_CONTACTS_TO_CLOUD_DEFAULT_ACCOUNT_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testGetNumberOfMovableLocalContacts_noReadPerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                RawContacts.DefaultAccount
+                                        .GET_NUMBER_OF_MOVABLE_LOCAL_CONTACTS_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testMoveSimContactsToCloudDefaultAccount_noWritePerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.WRITE_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                RawContacts.DefaultAccount
+                                        .MOVE_SIM_CONTACTS_TO_CLOUD_DEFAULT_ACCOUNT_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testGetNumberOfMovableSimContacts_noReadPerm_throwsSecException() {
+        mActor.addPermissions("android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS");
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                RawContacts.DefaultAccount
+                                        .GET_NUMBER_OF_MOVABLE_SIM_CONTACTS_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testAuthorization_noReadPerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Bundle uriBundle = new Bundle();
+        uriBundle.putParcelable(
+                ContactsContract.Authorization.KEY_URI_TO_AUTHORIZE,
+                ContactsContract.Contacts.CONTENT_URI);
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                ContactsContract.Authorization.AUTHORIZATION_METHOD,
+                                null,
+                                uriBundle));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testUndemote_noWritePerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.WRITE_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                PinnedPositions.UNDEMOTE_METHOD,
+                                "1",
+                                null));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testQuerySimAccounts_noReadPerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                SimContacts.QUERY_SIM_ACCOUNTS_METHOD,
+                                null,
+                                null));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testQueryDefaultAccount_noReadPerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                Settings.QUERY_DEFAULT_ACCOUNT_METHOD,
+                                null,
+                                null));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testQueryDefaultAccountForNewContacts_noReadPerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                DefaultAccount.QUERY_DEFAULT_ACCOUNT_FOR_NEW_CONTACTS_METHOD,
+                                null,
+                                null));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testGetAccountAttributes_noReadPerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.READ_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                Settings.GET_ACCOUNT_ATTRIBUTES_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testSetAccountAttributes_noWritePerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.WRITE_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                Settings.SET_ACCOUNT_ATTRIBUTES_METHOD,
+                                null,
+                                new Bundle()));
+    }
+
+    @Test
+    @EnableFlags(android.security.Flags.FLAG_FIX_WM_DEADLOCK_IN_CONTENT_URI_PERMISSION_APIS)
+    public void testResetAccountAttributes_noWritePerm_throwsSecException() {
+        mActor.removePermissions(
+                "android.permission.WRITE_CONTACTS", "android.permission.MANAGE_CONTACTS");
+
+        Assert.assertThrows(
+                SecurityException.class,
+                () ->
+                        mResolver.call(
+                                ContactsContract.AUTHORITY_URI,
+                                Settings.RESET_ACCOUNT_ATTRIBUTES_METHOD,
+                                null,
+                                new Bundle()));
+    }
 }

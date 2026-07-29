@@ -26,6 +26,7 @@ android_app {
         "android.provider.flags-aconfig-java",
         "android.app.privatecompute.flags-aconfig-java",
         "android.app.flags-aconfig-java",
+        "android.security.flags-aconfig-java",
     ],
 
     // The Jacoco tool analyzes code coverage when running unit tests on the
@@ -46,6 +47,7 @@ android_app {
     flags_packages: [
         "android.content.flags-aconfig",
         "android.provider.flags-aconfig",
+        "android.security.flags-aconfig",
         "contactsprovider_flags",
     ],
 }
