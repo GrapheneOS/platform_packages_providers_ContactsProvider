@@ -262,7 +262,7 @@ public class SinglePeopleDirectoryQuerier {
             throw new IllegalArgumentException("Unsupported URI: " + uri);
         }
 
-        List<QueryParam> unpackedQueries = unpackQueries(queryArgs);
+        List<QueryParam> unpackedQueries = QueryArgsUtil.unpackQueries(queryArgs);
         if (unpackedQueries.isEmpty()) {
             Log.w(
                     TAG,
@@ -294,7 +294,7 @@ public class SinglePeopleDirectoryQuerier {
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, "Querying directory URI: " + uri + ", queryArgs: " + queryArgs);
         }
-        List<QueryParam> unpackedQueries = unpackQueries(queryArgs);
+        List<QueryParam> unpackedQueries = QueryArgsUtil.unpackQueries(queryArgs);
         try (Cursor result =
                 mContext.getContentResolver()
                         .query(uri, type.getProjections(), queryArgs, cancellationSignal)) {
@@ -316,7 +316,7 @@ public class SinglePeopleDirectoryQuerier {
             @NonNull Uri uri,
             @Nullable Bundle queryArgs,
             @NonNull QueryType type) {
-        List<QueryParam> unpackedQueries = unpackQueries(queryArgs);
+        List<QueryParam> unpackedQueries = QueryArgsUtil.unpackQueries(queryArgs);
         if (unpackedQueries.isEmpty()) {
             Log.w(
                     TAG,
@@ -333,23 +333,5 @@ public class SinglePeopleDirectoryQuerier {
         }
         return type.getFromCache(
                 mCacheDao, directory.packageName, directory.authority, unpackedQueries);
-    }
-
-    @NonNull
-    private List<QueryParam> unpackQueries(@Nullable Bundle queryArgs) {
-        List<QueryParam> result = new ArrayList<>();
-        if (queryArgs == null) return result;
-        ArrayList<Bundle> queries =
-                queryArgs.getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class);
-        if (queries == null) return result;
-
-        for (Bundle queryBundle : queries) {
-            String type = queryBundle.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE);
-            String[] values = queryBundle.getStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE);
-            if (type != null && values != null) {
-                result.add(new QueryParam(type, Arrays.asList(values)));
-            }
-        }
-        return result;
     }
 }
