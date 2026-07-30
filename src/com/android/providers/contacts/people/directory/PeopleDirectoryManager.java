@@ -27,6 +27,10 @@ import java.util.function.Predicate;
 import com.android.providers.contacts.people.core.PeopleModels;
 
 import com.android.providers.contacts.util.NeededForTesting;
+import android.annotation.Nullable;
+import android.annotation.NonNull;
+import java.util.HashSet;
+import java.util.Set;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -47,6 +51,9 @@ public class PeopleDirectoryManager {
     private final Context mContext;
     private final PeopleDirectoryDao mPeopleDirectoryDao;
 
+    private volatile DirectoryInfoCache mCache = null;
+    private final Object mLock = new Object();
+
     /** Creates a new instance of {@link PeopleDirectoryManager}. */
     public PeopleDirectoryManager(Context context) {
         mContext = context;
@@ -63,6 +70,9 @@ public class PeopleDirectoryManager {
                         + peopleDirectories.size()
                         + " People Directories. Adding to People Provider db.");
         mPeopleDirectoryDao.replaceAllDirectories(peopleDirectories);
+        synchronized (mLock) {
+            mCache = null;
+        }
     }
 
     private List<ProviderInfo> discoverPeopleDirectories() {
@@ -167,6 +177,22 @@ public class PeopleDirectoryManager {
         return result;
     }
 
+    private DirectoryInfoCache getCache() {
+        DirectoryInfoCache localCache = mCache;
+        if (localCache != null) {
+            return localCache;
+        }
+        synchronized (mLock) {
+            localCache = mCache;
+            if (localCache == null) {
+                List<PeopleDirectoryInfo> dirs = mPeopleDirectoryDao.getDirectoryInfos();
+                localCache = new DirectoryInfoCache(dirs);
+                mCache = localCache;
+            }
+            return localCache;
+        }
+    }
+
     /**
      * Gets the directory info for a collection of package names.
      *
@@ -175,7 +201,18 @@ public class PeopleDirectoryManager {
      */
     public List<PeopleDirectoryInfo> getDirectoryInfosByPackageNames(
             Collection<String> packageNames) {
-        return mPeopleDirectoryDao.getDirectoryInfos(packageNames);
+        List<PeopleDirectoryInfo> result = new ArrayList<>();
+        if (packageNames == null) {
+            return result;
+        }
+        DirectoryInfoCache cache = getCache();
+        for (String pkg : new HashSet<>(packageNames)) {
+            PeopleDirectoryInfo dir = cache.cacheByPackage.get(pkg);
+            if (dir != null) {
+                result.add(dir);
+            }
+        }
+        return result;
     }
 
     /**
@@ -184,6 +221,48 @@ public class PeopleDirectoryManager {
      * @return A list of all {@link PeopleDirectoryInfo} in the database.
      */
     public List<PeopleDirectoryInfo> getAllDirectoryInfos() {
-        return mPeopleDirectoryDao.getDirectoryInfos();
+        return getCache().allDirectories;
+    }
+
+    /**
+     * Gets the directory info for a given authority.
+     *
+     * @param authority The authority to search for.
+     * @return The {@link PeopleDirectoryInfo} matching the given authority, or {@code null} if
+     *     not found.
+     */
+    @Nullable
+    public PeopleDirectoryInfo getDirectoryInfoByAuthority(@NonNull String authority) {
+        return getCache().cacheByAuthority.get(authority);
+    }
+
+    /**
+     * Gets the directory info for a given package name.
+     *
+     * @param packageName The package name to search for.
+     * @return The {@link PeopleDirectoryInfo} matching the given package name, or {@code null} if
+     *     not found.
+     */
+    @Nullable
+    public PeopleDirectoryInfo getDirectoryInfoByPackageName(@NonNull String packageName) {
+        return getCache().cacheByPackage.get(packageName);
+    }
+
+    private static class DirectoryInfoCache {
+        final List<PeopleDirectoryInfo> allDirectories;
+        final Map<String, PeopleDirectoryInfo> cacheByAuthority;
+        final Map<String, PeopleDirectoryInfo> cacheByPackage;
+
+        DirectoryInfoCache(List<PeopleDirectoryInfo> dirs) {
+            this.allDirectories = List.copyOf(dirs);
+            Map<String, PeopleDirectoryInfo> byAuth = new HashMap<>();
+            Map<String, PeopleDirectoryInfo> byPkg = new HashMap<>();
+            for (PeopleDirectoryInfo dir : dirs) {
+                byAuth.put(dir.authority, dir);
+                byPkg.put(dir.packageName, dir);
+            }
+            this.cacheByAuthority = byAuth;
+            this.cacheByPackage = byPkg;
+        }
     }
 }
