@@ -17,6 +17,7 @@ package com.android.providers.contacts.people.directory;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -207,6 +208,59 @@ public class PeopleDirectoryManagerTest {
 
         List<PeopleDirectoryInfo> infos = mManager.getAllDirectoryInfos();
         assertEquals(2, infos.size());
+    }
+
+    @Test
+    public void testGetDirectoryInfoByAuthority() {
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(
+                        createPackageInfo("com.test.pkg1", "com.test.auth1", true),
+                        createPackageInfo("com.test.pkg2", "com.test.auth2", true)));
+        mManager.discoverAndSyncDirectories();
+
+        PeopleDirectoryInfo info = mManager.getDirectoryInfoByAuthority("com.test.auth1");
+        assertDirectoryInfo("com.test.auth1", "com.test.pkg1", info);
+
+        PeopleDirectoryInfo infoNull = mManager.getDirectoryInfoByAuthority("non_existent_auth");
+        assertNull(infoNull);
+    }
+
+    @Test
+    public void testGetDirectoryInfoByPackageName() {
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(
+                        createPackageInfo("com.test.pkg1", "com.test.auth1", true),
+                        createPackageInfo("com.test.pkg2", "com.test.auth2", true)));
+        mManager.discoverAndSyncDirectories();
+
+        PeopleDirectoryInfo info = mManager.getDirectoryInfoByPackageName("com.test.pkg1");
+        assertDirectoryInfo("com.test.auth1", "com.test.pkg1", info);
+
+        PeopleDirectoryInfo infoNull = mManager.getDirectoryInfoByPackageName("non_existent_pkg");
+        assertNull(infoNull);
+    }
+
+    @Test
+    public void testCacheInvalidationOnSync() {
+        // 1. Initial sync with pkg1
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(createPackageInfo("com.test.pkg1", "com.test.auth1", true)));
+        mManager.discoverAndSyncDirectories();
+
+        // 2. Get info (caches it)
+        List<PeopleDirectoryInfo> infos1 = mManager.getAllDirectoryInfos();
+        assertEquals(1, infos1.size());
+        assertDirectoryInfo("com.test.auth1", "com.test.pkg1", infos1.get(0));
+
+        // 3. Update packages to pkg2
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(createPackageInfo("com.test.pkg2", "com.test.auth2", true)));
+        mManager.discoverAndSyncDirectories(); // Should invalidate cache
+
+        // 4. Get info again (should be updated)
+        List<PeopleDirectoryInfo> infos2 = mManager.getAllDirectoryInfos();
+        assertEquals(1, infos2.size());
+        assertDirectoryInfo("com.test.auth2", "com.test.pkg2", infos2.get(0));
     }
 
     private void assertDirectoryInfo(
