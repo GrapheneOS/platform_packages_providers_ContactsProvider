@@ -46,6 +46,16 @@ public class CallLogsReader {
                 CallLog.Calls.CACHED_LOOKUP_URI, CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
             };
 
+    private static final String VOIP_CALL_LOG_SELECTION =
+            CallLog.Calls.CACHED_LOOKUP_URI
+                    + " IS NOT NULL AND "
+                    + CallLog.Calls.CACHED_LOOKUP_URI
+                    + " != '' AND "
+                    + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
+                    + " IS NOT NULL AND "
+                    + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
+                    + " != ''";
+
     private final ContentResolver mContentResolver;
 
     private static final String PERSONS_PREFIX =
@@ -92,16 +102,7 @@ public class CallLogsReader {
         queryArgs.putInt(
                 ContentResolver.QUERY_ARG_SORT_DIRECTION,
                 ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
-        queryArgs.putString(
-                ContentResolver.QUERY_ARG_SQL_SELECTION,
-                CallLog.Calls.CACHED_LOOKUP_URI
-                        + " IS NOT NULL AND "
-                        + CallLog.Calls.CACHED_LOOKUP_URI
-                        + " != '' AND "
-                        + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
-                        + " IS NOT NULL AND "
-                        + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
-                        + " != ''");
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, VOIP_CALL_LOG_SELECTION);
 
         // Clear calling identity to ensure we can read CallLog using the provider's own
         // permissions, regardless of the caller's permissions.
@@ -140,6 +141,55 @@ public class CallLogsReader {
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
+    }
+
+    /**
+     * Reads a chunk of the most recent VoIP lookup items (sorted by DATE DESC).
+     *
+     * @param limit The maximum number of items to return.
+     * @return List of recent lookup items.
+     */
+    @NeededForTesting
+    public List<LookupItem> readRecentVoipItems(int limit) {
+        Uri uri = CallLog.Calls.CONTENT_URI;
+        Bundle queryArgs = new Bundle();
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, VOIP_CALL_LOG_SELECTION);
+        queryArgs.putStringArray(
+                ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[] {CallLog.Calls.DATE});
+        queryArgs.putInt(
+                ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+        queryArgs.putInt(ContentResolver.QUERY_ARG_LIMIT, limit);
+
+        List<LookupItem> recentItems = new ArrayList<>();
+        final long identity = Binder.clearCallingIdentity();
+        try (Cursor cursor = mContentResolver.query(uri, PROJECTION, queryArgs, null)) {
+            if (cursor == null) return recentItems;
+
+            int cachedLookupUriIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_LOOKUP_URI);
+            int phoneAccountComponentIdx =
+                    cursor.getColumnIndexOrThrow(CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME);
+
+            while (cursor.moveToNext()) {
+                String uriString = cursor.getString(cachedLookupUriIdx);
+                if (TextUtils.isEmpty(uriString)) continue;
+
+                String componentName = cursor.getString(phoneAccountComponentIdx);
+                LookupItem item = parseLookupItem(componentName, uriString);
+                if (item != null) {
+                    recentItems.add(item);
+                }
+            }
+        } catch (SecurityException e) {
+            Log.e(TAG, "Permission denied to read call log", e);
+        } catch (SQLiteException e) {
+            Log.e(TAG, "Database error reading call log", e);
+        } catch (IllegalArgumentException e) {
+            Log.e(TAG, "Invalid column index", e);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+        return recentItems;
     }
 
     /**
