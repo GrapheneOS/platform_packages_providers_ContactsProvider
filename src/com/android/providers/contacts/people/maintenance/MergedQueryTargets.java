@@ -21,11 +21,11 @@ import android.os.Bundle;
 
 import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.QueryParam;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -39,10 +39,7 @@ import java.util.Set;
 @NeededForTesting
 public class MergedQueryTargets {
 
-    private record QueryKey(
-            @NonNull PeopleDirectoryInfo directory,
-            @NonNull Uri uri,
-            @NonNull String selectionType) {}
+    private record QueryKey(@NonNull Uri uri, @NonNull String selectionType) {}
 
     private final Map<QueryKey, Set<String>> mMergedTargets = new HashMap<>();
 
@@ -57,13 +54,12 @@ public class MergedQueryTargets {
      * @param target the query target to add
      */
     public void add(@NonNull QueryTarget target) {
-        PeopleDirectoryInfo directory = target.directory();
         Uri uri = target.uri();
-        if (directory.authority == null) return;
+        if (uri.getAuthority() == null) return;
 
         List<QueryParam> params = target.queryParams();
         for (QueryParam param : params) {
-            QueryKey key = new QueryKey(directory, uri, param.type());
+            QueryKey key = new QueryKey(uri, param.type());
             mMergedTargets.computeIfAbsent(key, k -> new HashSet<>()).addAll(param.values());
         }
     }
@@ -96,13 +92,12 @@ public class MergedQueryTargets {
      * @param target the query target to remove
      */
     public void remove(@NonNull QueryTarget target) {
-        PeopleDirectoryInfo directory = target.directory();
         Uri uri = target.uri();
-        if (directory.authority == null) return;
+        if (uri.getAuthority() == null) return;
 
         List<QueryParam> params = target.queryParams();
         for (QueryParam param : params) {
-            QueryKey key = new QueryKey(directory, uri, param.type());
+            QueryKey key = new QueryKey(uri, param.type());
             Set<String> set = mMergedTargets.get(key);
             if (set != null) {
                 set.removeAll(param.values());
@@ -146,15 +141,14 @@ public class MergedQueryTargets {
      * @return {@code true} if all lookup keys in the target are present, {@code false} otherwise
      */
     public boolean contains(@NonNull QueryTarget target) {
-        PeopleDirectoryInfo directory = target.directory();
         Uri uri = target.uri();
-        if (directory.authority == null) return false;
+        if (uri.getAuthority() == null) return false;
 
         List<QueryParam> params = target.queryParams();
         if (params.isEmpty()) return true;
 
         for (QueryParam param : params) {
-            QueryKey key = new QueryKey(directory, uri, param.type());
+            QueryKey key = new QueryKey(uri, param.type());
             Set<String> set = mMergedTargets.get(key);
             if (set == null || !set.containsAll(param.values())) {
                 return false;
@@ -173,7 +167,7 @@ public class MergedQueryTargets {
     }
 
     /**
-     * Returns the number of distinct query keys (directory, URI, type combinations) in this
+     * Returns the number of distinct query keys (URI and type combinations) in this
      * structure.
      *
      * @return the number of query keys
@@ -183,20 +177,16 @@ public class MergedQueryTargets {
     }
 
     /**
-     * Directly adds query values for a specific directory, URI, and selection type.
+     * Directly adds query values for a specific URI and selection type.
      *
-     * @param directory the directory info
      * @param uri the query URI
      * @param selectionType the selection type (e.g., lookup or phone)
      * @param values the values to add
      */
     public void addQueryValues(
-            @NonNull PeopleDirectoryInfo directory,
-            @NonNull Uri uri,
-            @NonNull String selectionType,
-            @NonNull Collection<String> values) {
-        if (directory.authority == null || values.isEmpty()) return;
-        QueryKey key = new QueryKey(directory, uri, selectionType);
+            @NonNull Uri uri, @NonNull String selectionType, @NonNull Collection<String> values) {
+        if (uri.getAuthority() == null || values.isEmpty()) return;
+        QueryKey key = new QueryKey(uri, selectionType);
         mMergedTargets.computeIfAbsent(key, k -> new HashSet<>()).addAll(values);
     }
 
@@ -224,8 +214,9 @@ public class MergedQueryTargets {
     }
 
     private static QueryTarget createQueryTarget(QueryKey key, List<String> values) {
-        QueryParam param = new QueryParam(key.selectionType(), values);
-        return new QueryTarget(key.directory(), key.uri(), List.of(param));
+        QueryParam param =
+                new QueryParam(key.selectionType(), Collections.unmodifiableList(values));
+        return new QueryTarget(key.uri(), List.of(param));
     }
 
     private static <T> List<List<T>> partition(List<T> list, int size) {

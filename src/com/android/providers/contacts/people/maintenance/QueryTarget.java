@@ -21,18 +21,16 @@ import android.os.Bundle;
 
 import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.QueryParam;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.List;
 
 /**
- * Represents a single query target. Provides an unambiguous separation
- * of the directory provider, the target URI (Persons vs Groups), and the query parameters.
+ * Represents a single query target, encapsulating the target URI (Persons vs Groups) and the query
+ * parameters.
  */
 @NeededForTesting
 public record QueryTarget(
-        @NonNull PeopleDirectoryInfo directory,
         @NonNull Uri uri,
         @NonNull List<QueryParam> queryParams) {
 
