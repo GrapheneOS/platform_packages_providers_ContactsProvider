@@ -33,6 +33,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 import com.google.common.annotations.VisibleForTesting;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -357,6 +358,56 @@ public class PeopleCacheDao {
                 GroupEntry.COLUMN_NAME_LAST_UPDATED);
     }
 
+    /**
+     * Filters candidate person query values across multiple packages at once, returning a map of
+     * package name to the list of values that are either not cached or expired for that package.
+     *
+     * @param packageNames the package names of the directory providers to check against.
+     * @param queryType the type of the query (e.g. phone, email).
+     * @param candidateValues the values to check.
+     * @param ttlMillis the Time To Live of the cache in milliseconds.
+     * @return a map from package name to the list of values that need to be fetched.
+     */
+    @NeededForTesting
+    public @NonNull Map<String, List<String>> filterUncoveredOrExpiredPersonQueryValuesForPackages(
+            @NonNull Collection<String> packageNames,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis) {
+        return filterUncoveredOrExpiredValuesForPackages(
+                packageNames,
+                queryType,
+                candidateValues,
+                ttlMillis,
+                PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME,
+                PersonEntry.COLUMN_NAME_LAST_UPDATED);
+    }
+
+    /**
+     * Filters candidate group query values across multiple packages at once, returning a map of
+     * package name to the list of values that are not cached or expired for that package.
+     *
+     * @param packageNames the package names of the directory providers to check against.
+     * @param queryType the type of the query.
+     * @param candidateValues the values to check.
+     * @param ttlMillis the TTL of the cache.
+     * @return a map from package name to the list of values that need to be fetched.
+     */
+    @NeededForTesting
+    public @NonNull Map<String, List<String>> filterUncoveredOrExpiredGroupQueryValuesForPackages(
+            @NonNull Collection<String> packageNames,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis) {
+        return filterUncoveredOrExpiredValuesForPackages(
+                packageNames,
+                queryType,
+                candidateValues,
+                ttlMillis,
+                PeopleCacheDbHelper.GROUP_CACHE_VIEW_NAME,
+                GroupEntry.COLUMN_NAME_LAST_UPDATED);
+    }
+
     /** Evicts cached persons matching the given package name, query type, and values. */
     @NeededForTesting
     public void evictPersons(
@@ -527,57 +578,113 @@ public class PeopleCacheDao {
             long ttlMillis,
             @NonNull String viewName,
             @NonNull String lastUpdatedColumn) {
-        if (candidateValues.isEmpty()) {
-            return new ArrayList<>();
+        return filterUncoveredOrExpiredValuesForPackages(
+                        Collections.singleton(packageName),
+                        queryType,
+                        candidateValues,
+                        ttlMillis,
+                        viewName,
+                        lastUpdatedColumn)
+                .getOrDefault(packageName, Collections.emptyList());
+    }
+
+    private @NonNull Map<String, List<String>> filterUncoveredOrExpiredValuesForPackages(
+            @NonNull Collection<String> packageNames,
+            @NonNull String queryType,
+            @NonNull List<String> candidateValues,
+            long ttlMillis,
+            @NonNull String viewName,
+            @NonNull String lastUpdatedColumn) {
+        Map<String, List<String>> result = new HashMap<>();
+        if (packageNames.isEmpty() || candidateValues.isEmpty()) {
+            return result;
         }
-        Set<String> covered = new HashSet<>();
+        List<String> pkgList = new ArrayList<>(packageNames);
         SQLiteDatabase db = mDbHelper.getReadableDatabase();
         long minLastUpdated = mTimeSource.get() - ttlMillis;
-        int batchSize = SQLITE_MAX_BATCH_SIZE;
-        for (int i = 0; i < candidateValues.size(); i += batchSize) {
-            List<String> subList =
-                    candidateValues.subList(i, Math.min(i + batchSize, candidateValues.size()));
-            String placeholders = String.join(",", Collections.nCopies(subList.size(), "?"));
-            String selection =
-                    "\""
-                            + PeopleContract.Directory.PACKAGE_NAME
-                            + "\" = ? AND \""
-                            + PeopleContract.QUERY_ARG_SELECTION_TYPE
-                            + "\" = ? AND \""
-                            + lastUpdatedColumn
-                            + "\" >= ? AND \""
-                            + PeopleContract.QUERY_ARG_SELECTION_VALUE
-                            + "\" IN ("
-                            + placeholders
-                            + ")";
-            String[] selectionArgs =
-                    Stream.concat(
-                                    Stream.of(
-                                            packageName, queryType, String.valueOf(minLastUpdated)),
-                                    subList.stream())
-                            .toArray(String[]::new);
-            try (Cursor cursor =
-                    db.query(
-                            viewName,
-                            new String[] {"\"" + PeopleContract.QUERY_ARG_SELECTION_VALUE + "\""},
-                            selection,
-                            selectionArgs,
-                            null,
-                            null,
-                            null)) {
-                if (cursor != null) {
-                    while (cursor.moveToNext()) {
-                        String val = cursor.getString(0);
-                        if (val != null) {
-                            covered.add(val);
+
+        Map<String, Set<String>> coveredByPkg = new HashMap<>();
+        for (String pkg : pkgList) {
+            coveredByPkg.put(pkg, new HashSet<>());
+        }
+
+        int maxPkgsPerBatch = 50;
+        int maxValsPerBatch = SQLITE_MAX_BATCH_SIZE - maxPkgsPerBatch - 2;
+
+        for (int p = 0; p < pkgList.size(); p += maxPkgsPerBatch) {
+            List<String> pkgSubList =
+                    pkgList.subList(p, Math.min(p + maxPkgsPerBatch, pkgList.size()));
+            String pkgPlaceholders = String.join(",", Collections.nCopies(pkgSubList.size(), "?"));
+
+            for (int i = 0; i < candidateValues.size(); i += maxValsPerBatch) {
+                List<String> valSubList =
+                        candidateValues.subList(
+                                i, Math.min(i + maxValsPerBatch, candidateValues.size()));
+                String valPlaceholders =
+                        String.join(",", Collections.nCopies(valSubList.size(), "?"));
+
+                String selection =
+                        "\""
+                                + PeopleContract.Directory.PACKAGE_NAME
+                                + "\" IN ("
+                                + pkgPlaceholders
+                                + ") AND \""
+                                + PeopleContract.QUERY_ARG_SELECTION_TYPE
+                                + "\" = ? AND \""
+                                + lastUpdatedColumn
+                                + "\" >= ? AND \""
+                                + PeopleContract.QUERY_ARG_SELECTION_VALUE
+                                + "\" IN ("
+                                + valPlaceholders
+                                + ")";
+
+                List<String> argsList = new ArrayList<>(pkgSubList);
+                argsList.add(queryType);
+                argsList.add(String.valueOf(minLastUpdated));
+                argsList.addAll(valSubList);
+                String[] selectionArgs = argsList.toArray(new String[0]);
+
+                try (Cursor cursor =
+                        db.query(
+                                viewName,
+                                new String[] {
+                                    "\"" + PeopleContract.Directory.PACKAGE_NAME + "\"",
+                                    "\"" + PeopleContract.QUERY_ARG_SELECTION_VALUE + "\""
+                                },
+                                selection,
+                                selectionArgs,
+                                null,
+                                null,
+                                null)) {
+                    if (cursor != null) {
+                        while (cursor.moveToNext()) {
+                            String pkg = cursor.getString(0);
+                            String val = cursor.getString(1);
+                            if (pkg != null && val != null) {
+                                // coveredSet is non-null because coveredByPkg is initialized for
+                                // all target packages before querying.
+                                Set<String> coveredSet = coveredByPkg.get(pkg);
+                                if (coveredSet != null) {
+                                    coveredSet.add(val);
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        return candidateValues.stream()
-                .filter(val -> !covered.contains(val))
-                .collect(Collectors.toList());
+
+        for (String pkg : pkgList) {
+            Set<String> coveredSet = coveredByPkg.getOrDefault(pkg, Collections.emptySet());
+            List<String> missing =
+                    candidateValues.stream()
+                            .filter(val -> !coveredSet.contains(val))
+                            .collect(Collectors.toList());
+            if (!missing.isEmpty()) {
+                result.put(pkg, missing);
+            }
+        }
+        return result;
     }
 
     private static Stream<QueryKey> toQueryKeys(Stream<QueryParam> queryParams) {
