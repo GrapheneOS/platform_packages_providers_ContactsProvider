@@ -15,20 +15,22 @@
  */
 package com.android.providers.contacts.people.directory;
 
+import android.annotation.NonNull;
 import com.android.providers.contacts.util.NeededForTesting;
 import java.util.Objects;
 
+// TODO(b/461859503): Refactor this class to a Java record.
 /** Represents a registered People Directory provider. */
 @NeededForTesting
 public class PeopleDirectoryInfo {
     public final long id;
-    public final String authority;
-    public final String packageName;
+    @NonNull public final String authority;
+    @NonNull public final String packageName;
 
-    public PeopleDirectoryInfo(long id, String authority, String packageName) {
+    public PeopleDirectoryInfo(long id, @NonNull String authority, @NonNull String packageName) {
         this.id = id;
-        this.authority = authority;
-        this.packageName = packageName;
+        this.authority = Objects.requireNonNull(authority);
+        this.packageName = Objects.requireNonNull(packageName);
     }
 
     @Override

@@ -42,6 +42,7 @@ import android.app.AppOpsManager;
 import android.app.BroadcastOptions;
 import android.app.SearchManager;
 import android.app.compat.CompatChanges;
+import android.content.AttributionSource;
 import android.content.BroadcastReceiver;
 import android.content.ContentProvider;
 import android.content.ContentProviderOperation;
@@ -54,6 +55,7 @@ import android.content.IContentService;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.OperationApplicationException;
+import android.content.PermissionChecker;
 import android.content.SharedPreferences;
 import android.content.SyncAdapterType;
 import android.content.UriMatcher;
@@ -203,6 +205,7 @@ import com.android.providers.contacts.util.ContactsPermissions;
 import com.android.providers.contacts.util.DbQueryUtils;
 import com.android.providers.contacts.util.LogFields;
 import com.android.providers.contacts.util.LogUtils;
+import com.android.providers.contacts.util.ManageContactsPermissionHelper;
 import com.android.providers.contacts.util.NeededForTesting;
 import com.android.providers.contacts.util.PccAwareUidComparator;
 import com.android.providers.contacts.util.PccUtils;
@@ -210,14 +213,14 @@ import com.android.providers.contacts.util.UserUtils;
 import com.android.vcard.VCardComposer;
 import com.android.vcard.VCardConfig;
 
+import libcore.io.IoUtils;
+
 import com.google.android.collect.Lists;
 import com.google.android.collect.Maps;
 import com.google.android.collect.Sets;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
-
-import libcore.io.IoUtils;
 
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
@@ -1724,8 +1727,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         final boolean readRequired = (modeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0;
         if (readRequired) {
-            boolean hasRead = ContactsPermissions.hasPermissionOrAppOp(
-                    getContext(), READ_PERMISSION, -1, uid);
+            boolean hasRead =
+                    ManageContactsPermissionHelper.hasPermissionWithManageContactsFallback(
+                            getContext(), READ_PERMISSION, -1, uid);
             if (!hasRead) {
                 Log.w(TAG, "checkUriPermission: DENIED (missing READ_CONTACTS) for uid=" + uid
                         + " on uri=" + uri);
@@ -1735,8 +1739,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         final boolean writeRequired = (modeFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
         if (writeRequired) {
-            boolean hasWrite = ContactsPermissions.hasPermissionOrAppOp(
-                    getContext(), WRITE_PERMISSION, -1, uid);
+            boolean hasWrite =
+                    ManageContactsPermissionHelper.hasPermissionWithManageContactsFallback(
+                            getContext(), WRITE_PERMISSION, -1, uid);
             if (!hasWrite) {
                 Log.w(TAG, "checkUriPermission: DENIED (missing WRITE_CONTACTS) for uid=" + uid
                         + " on uri=" + uri);
@@ -1745,6 +1750,69 @@ public class ContactsProvider2 extends AbstractContactsProvider
         }
 
         return PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    protected int enforceReadPermissionInner(Uri uri, @NonNull AttributionSource attributionSource)
+            throws SecurityException {
+        int result = PermissionChecker.PERMISSION_HARD_DENIED;
+        SecurityException securityException = null;
+        try {
+            result = super.enforceReadPermissionInner(uri, attributionSource);
+        } catch (SecurityException e) {
+            securityException = e;
+        }
+
+        if (result != PermissionChecker.PERMISSION_GRANTED) {
+            if (checkManageContactsFallback(attributionSource)) {
+                return PermissionChecker.PERMISSION_GRANTED;
+            }
+        }
+        if (securityException != null) {
+            throw securityException;
+        }
+        return result;
+    }
+
+    @Override
+    protected int enforceWritePermissionInner(Uri uri, @NonNull AttributionSource attributionSource)
+            throws SecurityException {
+        int result = PermissionChecker.PERMISSION_HARD_DENIED;
+        SecurityException securityException = null;
+        try {
+            result = super.enforceWritePermissionInner(uri, attributionSource);
+        } catch (SecurityException e) {
+            securityException = e;
+        }
+
+        if (result != PermissionChecker.PERMISSION_GRANTED) {
+            if (checkManageContactsFallback(attributionSource)) {
+                return PermissionChecker.PERMISSION_GRANTED;
+            }
+        }
+        if (securityException != null) {
+            throw securityException;
+        }
+        return result;
+    }
+
+    @RequiresPermission(android.Manifest.permission.MANAGE_CONTACTS)
+    private boolean checkManageContactsFallback(@NonNull AttributionSource attributionSource) {
+        if (!android.security.Flags.fixWmDeadlockInContentUriPermissionApis()
+                || !android.permission.flags.Flags.manageContactsPermissionEnabled()) {
+            return false;
+        }
+        if (!isCallerFromSameUser() && !doesCallerHoldInteractAcrossUserPermission()) {
+            return false;
+        }
+        return PermissionChecker.checkPermissionForDataDeliveryFromDataSource(
+                        getContext(),
+                        android.Manifest.permission.MANAGE_CONTACTS,
+                        -1,
+                        new AttributionSource(
+                                getContext().getAttributionSource(), attributionSource),
+                        /* message */ null)
+                == PermissionChecker.PERMISSION_GRANTED;
     }
 
     @Override
@@ -2587,7 +2655,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
         // after clearing identity), we don't want to grant access to the raw error message
         // if it might contain sensitive info triggered by user-provided SQL.
         if (e instanceof SQLiteException
-                && !ContactsPermissions.hasCallingPermission(getContext(), permission)) {
+                && !ManageContactsPermissionHelper.hasCallingPermissionWithManageContactsFallback(
+                        getContext(), permission)) {
             final String message = e.getMessage();
             if (message != null && message.toLowerCase(Locale.ROOT).contains("json")) {
                 SQLiteException strippedEx = new SQLiteException("Stripped exception message");
@@ -2750,7 +2819,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
         if (Authorization.AUTHORIZATION_METHOD.equals(method)) {
             Uri uri = extras.getParcelable(Authorization.KEY_URI_TO_AUTHORIZE, Uri.class);
 
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), READ_PERMISSION);
 
             // If there hasn't been a security violation yet, we're clear to pre-authorize the URI.
             Uri authUri = preAuthorizeUri(uri);
@@ -2758,7 +2828,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
             response.putParcelable(Authorization.KEY_AUTHORIZED_URI, authUri);
             return response;
         } else if (PinnedPositions.UNDEMOTE_METHOD.equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), WRITE_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), WRITE_PERMISSION);
             final long id;
             try {
                 id = Long.valueOf(arg);
@@ -2769,7 +2840,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
             return null;
         } else if (SimContacts.ADD_SIM_ACCOUNT_METHOD.equals(method)) {
             if (isReadWritePermissionEnforcedInCode()) {
-                ContactsPermissions.enforceCallingOrSelfReadOrWritePermission(getContext());
+                ManageContactsPermissionHelper
+                        .enforceCallingOrSelfReadOrWritePermissionWithManageContactsFallback(
+                                getContext());
             }
             ContactsPermissions.enforceCallingOrSelfPermission(getContext(),
                     MANAGE_SIM_ACCOUNTS_PERMISSION);
@@ -2802,7 +2875,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
             return response;
         } else if (SimContacts.REMOVE_SIM_ACCOUNT_METHOD.equals(method)) {
             if (isReadWritePermissionEnforcedInCode()) {
-                ContactsPermissions.enforceCallingOrSelfReadOrWritePermission(getContext());
+                ManageContactsPermissionHelper
+                        .enforceCallingOrSelfReadOrWritePermissionWithManageContactsFallback(
+                                getContext());
             }
             ContactsPermissions.enforceCallingOrSelfPermission(getContext(),
                     MANAGE_SIM_ACCOUNTS_PERMISSION);
@@ -2824,7 +2899,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
             notifySimAccountsChanged();
             return response;
         } else if (SimContacts.QUERY_SIM_ACCOUNTS_METHOD.equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), READ_PERMISSION);
             final Bundle response = new Bundle();
 
             final List<SimAccount> simAccounts = mDbHelper.get().getAllSimAccounts();
@@ -2832,7 +2908,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
             return response;
         } else if (Settings.QUERY_DEFAULT_ACCOUNT_METHOD.equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), READ_PERMISSION);
             final Bundle response = new Bundle();
 
             final Account[] defaultAccount = mDbHelper.get().getDefaultAccountIfAny();
@@ -2870,7 +2947,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                             : null;
             try {
                 if (isReadWritePermissionEnforcedInCode()) {
-                    ContactsPermissions.enforceCallingOrSelfReadOrWritePermission(getContext());
+                    ManageContactsPermissionHelper
+                            .enforceCallingOrSelfReadOrWritePermissionWithManageContactsFallback(
+                                    getContext());
                 }
                 ContactsPermissions.enforceCallingOrSelfPermission(
                         getContext(), SET_DEFAULT_ACCOUNT_PERMISSION);
@@ -2887,7 +2966,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
         } else if (Settings.SET_DEFAULT_ACCOUNT_METHOD.equals(method)) {
             if (isReadWritePermissionEnforcedInCode()) {
-                ContactsPermissions.enforceCallingOrSelfReadOrWritePermission(getContext());
+                ManageContactsPermissionHelper
+                        .enforceCallingOrSelfReadOrWritePermissionWithManageContactsFallback(
+                                getContext());
             }
             ContactsPermissions.enforceCallingOrSelfPermission(
                     getContext(), SET_DEFAULT_ACCOUNT_PERMISSION);
@@ -2895,7 +2976,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         } else if (DefaultAccount.SET_DEFAULT_ACCOUNT_FOR_NEW_CONTACTS_METHOD.equals(
                 method)) {
             if (isReadWritePermissionEnforcedInCode()) {
-                ContactsPermissions.enforceCallingOrSelfReadOrWritePermission(getContext());
+                ManageContactsPermissionHelper
+                        .enforceCallingOrSelfReadOrWritePermissionWithManageContactsFallback(
+                                getContext());
             }
             final LogFields.Builder logBuilder =
                     enableCallMethodLogging ? getCallMethodLogBuilder()
@@ -2922,7 +3005,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                                     LogUtils.MethodCall.MOVE_LOCAL_CONTACTS_TO_DEFAULT_ACCOUNT)
                             : null;
             try {
-                ContactsPermissions.enforceCallingOrSelfPermission(getContext(), WRITE_PERMISSION);
+                ManageContactsPermissionHelper
+                        .enforceCallingOrSelfPermissionWithManageContactsFallback(
+                                getContext(), WRITE_PERMISSION);
                 if (disableCp2AccountMoveFlag()) {
                     throw new UnsupportedOperationException(
                             "Move local contacts to cloud default account is not supported");
@@ -2944,7 +3029,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
         } else if (RawContacts.DefaultAccount.GET_NUMBER_OF_MOVABLE_LOCAL_CONTACTS_METHOD
                 .equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), READ_PERMISSION);
             if (disableCp2AccountMoveFlag()) {
                 Log.w(TAG, "Cp2AccountMoveFlag disabled");
                 return new Bundle();
@@ -2964,7 +3050,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                                     LogUtils.MethodCall.MOVE_SIM_CONTACTS_TO_DEFAULT_ACCOUNT)
                             : null;
             try {
-                ContactsPermissions.enforceCallingOrSelfPermission(getContext(), WRITE_PERMISSION);
+                ManageContactsPermissionHelper
+                        .enforceCallingOrSelfPermissionWithManageContactsFallback(
+                                getContext(), WRITE_PERMISSION);
                 if (disableCp2AccountMoveFlag()) {
                     throw new UnsupportedOperationException(
                             "Move SIM contacts to cloud default account is not supported");
@@ -2986,7 +3074,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
         } else if (RawContacts.DefaultAccount.GET_NUMBER_OF_MOVABLE_SIM_CONTACTS_METHOD
                 .equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), READ_PERMISSION);
             if (disableCp2AccountMoveFlag()) {
                 return new Bundle();
             }
@@ -2998,7 +3087,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
                     count);
             return response;
         } else if (Settings.GET_ACCOUNT_ATTRIBUTES_METHOD.equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), READ_PERMISSION);
             if (!newAccountAttributesApiEnabled()) {
                 throw new UnsupportedOperationException(
                         "Querying account attributes is not supported");
@@ -3024,7 +3114,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
             return response;
         } else if (Settings.SET_ACCOUNT_ATTRIBUTES_METHOD.equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), WRITE_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), WRITE_PERMISSION);
             if (!newAccountAttributesApiEnabled()) {
                 throw new UnsupportedOperationException(
                         "Modifying account attributes is not supported");
@@ -3050,7 +3141,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
                     extras.getLong(Settings.KEY_ACCOUNT_ATTRIBUTES), systemAccounts);
             return new Bundle();
         } else if (Settings.RESET_ACCOUNT_ATTRIBUTES_METHOD.equals(method)) {
-            ContactsPermissions.enforceCallingOrSelfPermission(getContext(), WRITE_PERMISSION);
+            ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                    getContext(), WRITE_PERMISSION);
             if (!newAccountAttributesApiEnabled()) {
                 throw new UnsupportedOperationException(
                         "Resetting account attributes is not supported");
@@ -3114,7 +3206,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
     }
 
     private @NonNull Bundle queryDefaultAccountForNewContacts() {
-        ContactsPermissions.enforceCallingOrSelfPermission(getContext(), READ_PERMISSION);
+        ManageContactsPermissionHelper.enforceCallingOrSelfPermissionWithManageContactsFallback(
+                getContext(), READ_PERMISSION);
         final Bundle response = new Bundle();
 
         DefaultAccountAndState defaultAccount = mDefaultAccountManager.pullDefaultAccount();
@@ -6753,7 +6846,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                             return null;
                         }
                     }
-                    if (pm.checkPermission(WRITE_CONTACTS, packageName) != PERMISSION_GRANTED) {
+                    if (!ManageContactsPermissionHelper
+                            .hasPackagePermissionWithManageContactsFallback(
+                                    getContext(), WRITE_CONTACTS, packageName)) {
                         Log.w(TAG, "Package " + packageName
                                 + " does not have permission for contact lookup queries.");
                         return null;
@@ -11391,7 +11486,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         // 2. The caller is another app (not cp2) not holding READ_CONTACTS
         // + caller is compatible with the change.
         return ContactsPickerSessionProvider.sIsForwardedFromSessionsProvider.get()
-                || (!ContactsPermissions.hasCallerOrSelfPermission(getContext(), READ_PERMISSION)
+                || (!ManageContactsPermissionHelper
+                                .hasCallerOrSelfPermissionWithManageContactsFallback(
+                                        getContext(), READ_PERMISSION)
                         && CompatChanges.isChangeEnabled(
                                 ChangeIds.ENFORCE_STRICT_SQL_CHECKS, Binder.getCallingUid()));
     }
