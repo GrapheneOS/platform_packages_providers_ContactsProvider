@@ -30,14 +30,11 @@ import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
-import android.os.Binder;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Trace;
 import android.permission.flags.Flags;
 import android.provider.PeopleContract;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.PeopleCacheDao;
@@ -51,13 +48,14 @@ import com.android.providers.contacts.people.notification.NotificationDependency
 import com.android.providers.contacts.people.prefetch.PeopleChangeObserver;
 import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
 import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
-import com.android.providers.contacts.util.ContactsPermissions;
+import com.android.providers.contacts.util.ManageContactsPermissionHelper;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Delegate for {@link PeopleProvider} that handles the actual business logic. This separation
@@ -446,8 +444,7 @@ public class PeopleProviderDelegate {
 
     private void enforceManageContactsPermissions() {
         if (Flags.manageContactsPermissionEnabled()) {
-            ContactsPermissions.enforceCallingOrSelfPermission(mContext,
-                    Manifest.permission.MANAGE_CONTACTS);
+            ManageContactsPermissionHelper.enforceCallingOrSelfManageContactsPermission(mContext);
         }
         else {
             mContext.enforceCallingOrSelfPermission(
