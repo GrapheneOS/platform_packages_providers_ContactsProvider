@@ -31,6 +31,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @SmallTest
@@ -391,6 +392,105 @@ public class PeopleCacheDaoTest {
         Optional<List<PeopleModels.Person>> cached =
                 mCacheDao.getPersonsFromCache(PKG, AUTHORITY, params);
         assertThat(cached.isPresent()).isFalse();
+    }
+
+    @Test
+    public void filterUncoveredOrExpiredPersonQueryValuesForPackages_returnsUncoveredMap() {
+        String pkg1 = "com.example.pkg1";
+        String pkg2 = "com.example.pkg2";
+        String auth1 = "com.example.pkg1.people";
+
+        List<PeopleModels.Person> personsPkg1 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                null,
+                                "Name 1",
+                                0,
+                                false,
+                                "123456",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg1,
+                                auth1));
+        List<QueryParam> params =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("123456")));
+
+        mCacheDao.cachePersonsQueryResult(pkg1, personsPkg1, params);
+
+        Map<String, List<String>> result =
+                mCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        List.of(pkg1, pkg2),
+                        Persons.Query.SELECTION_TYPE_PHONE,
+                        List.of("123456", "999999"),
+                        10000);
+
+        assertThat(result.get(pkg1)).containsExactly("999999");
+        assertThat(result.get(pkg2)).containsExactly("123456", "999999");
+    }
+
+    @Test
+    public void filterUncoveredOrExpiredPersonQueryValues_expiredValue_returnsExpiredMap() {
+        String pkg1 = "com.example.pkg1";
+        String auth1 = "com.example.pkg1.people";
+
+        List<PeopleModels.Person> personsPkg1 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                null,
+                                "Name 1",
+                                0,
+                                false,
+                                "123456",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg1,
+                                auth1));
+        List<QueryParam> params =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("123456")));
+
+        mCacheDao.cachePersonsQueryResult(pkg1, personsPkg1, params);
+
+        mFakeTime += 10;
+
+        Map<String, List<String>> result =
+                mCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        List.of(pkg1),
+                        Persons.Query.SELECTION_TYPE_PHONE,
+                        List.of("123456"),
+                        1);
+
+        assertThat(result.get(pkg1)).containsExactly("123456");
+    }
+
+    @Test
+    public void filterUncoveredOrExpiredGroupQueryValuesForPackages_returnsUncoveredMap() {
+        String pkg1 = "com.example.pkg1";
+        String pkg2 = "com.example.pkg2";
+        String auth1 = "com.example.pkg1.people";
+
+        List<PeopleModels.Group> groupsPkg1 =
+                List.of(
+                        new PeopleModels.Group(
+                                "group1",
+                                "Title 1",
+                                "group1",
+                                Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                pkg1,
+                                auth1));
+        List<QueryParam> params =
+                List.of(new QueryParam(Groups.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("group1")));
+
+        mCacheDao.cacheGroupsQueryResult(pkg1, groupsPkg1, params);
+
+        Map<String, List<String>> result =
+                mCacheDao.filterUncoveredOrExpiredGroupQueryValuesForPackages(
+                        List.of(pkg1, pkg2),
+                        Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        List.of("group1", "group2"),
+                        10000);
+
+        assertThat(result.get(pkg1)).containsExactly("group2");
+        assertThat(result.get(pkg2)).containsExactly("group1", "group2");
     }
 
 

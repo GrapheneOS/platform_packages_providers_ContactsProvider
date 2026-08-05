@@ -1,0 +1,237 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License
+ */
+package com.android.providers.contacts.people.maintenance;
+
+import static com.google.common.truth.Truth.assertThat;
+
+import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
+
+import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
+import android.provider.PeopleContract.Groups;
+import android.provider.PeopleContract.Persons;
+
+import androidx.test.filters.SmallTest;
+import androidx.test.runner.AndroidJUnit4;
+
+import com.android.providers.contacts.people.core.PeopleCacheDao;
+import com.android.providers.contacts.people.core.QueryParam;
+import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
+import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
+import com.android.providers.contacts.people.prefetch.CallLogsReader;
+import com.android.providers.contacts.people.prefetch.CallLogsReader.LookupItem;
+import com.android.providers.contacts.people.prefetch.CallLogsReader.LookupType;
+import com.android.providers.contacts.people.prefetch.ContactsReader;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+@SmallTest
+@RunWith(AndroidJUnit4.class)
+public class PeopleMaintenanceTargetCalculatorTest {
+
+    private static final PeopleDirectoryInfo DIR_1 = new PeopleDirectoryInfo(1L, "auth1", "pkg1");
+    private static final PeopleDirectoryInfo DIR_2 = new PeopleDirectoryInfo(2L, "auth2", "pkg2");
+
+    @Mock private CallLogsReader mMockCallLogsReader;
+    @Mock private ContactsReader mMockContactsReader;
+    @Mock private PeopleCacheDao mMockCacheDao;
+    @Mock private PeopleDirectoryManager mMockDirectoryManager;
+
+    private PeopleMaintenanceTargetCalculator mCalculator;
+
+    @Before
+    public void setUp() {
+        MockitoAnnotations.initMocks(this);
+        mCalculator =
+                new PeopleMaintenanceTargetCalculator(
+                        mMockCallLogsReader,
+                        mMockContactsReader,
+                        mMockCacheDao,
+                        mMockDirectoryManager);
+
+        when(mMockDirectoryManager.getAllDirectoryInfos()).thenReturn(List.of(DIR_1, DIR_2));
+        when(mMockDirectoryManager.getDirectoryInfoByPackageName("pkg1")).thenReturn(DIR_1);
+        when(mMockDirectoryManager.getDirectoryInfoByPackageName("pkg2")).thenReturn(DIR_2);
+
+        doAnswer(invocation -> null).when(mMockCallLogsReader).readLookupKeys(anyInt(), any());
+        doAnswer(invocation -> null).when(mMockContactsReader).readPhones(anyInt(), any());
+        doAnswer(invocation -> null).when(mMockContactsReader).readEmails(anyInt(), any());
+    }
+
+    @Test
+    public void calculateMissingForAll_whenReadersEmpty_returnsEmptyTargets() {
+        MergedQueryTargets targets = mCalculator.calculateMissingForAll(null);
+
+        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE)).isEmpty();
+    }
+
+    @Test
+    public void calculateMissingForAll_whenReadersHaveMissingValues_returnsQueryTargets() {
+        stubCallLogs(
+                new LookupItem(LookupType.PERSON, "person_key_1", "pkg1"),
+                new LookupItem(LookupType.GROUP, "group_key_1", "pkg1"));
+        stubPhones("1234567890");
+        stubEmails("email@example.com");
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
+                        eq("pkg1"),
+                        eq(Persons.Query.SELECTION_TYPE_LOOKUP_KEY),
+                        eq(List.of("person_key_1")),
+                        anyLong()))
+                .thenReturn(List.of("person_key_1"));
+        when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValues(
+                        eq("pkg1"),
+                        eq(Groups.Query.SELECTION_TYPE_LOOKUP_KEY),
+                        eq(List.of("group_key_1")),
+                        anyLong()))
+                .thenReturn(List.of("group_key_1"));
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        any(),
+                        eq(Persons.Query.SELECTION_TYPE_PHONE),
+                        eq(List.of("1234567890")),
+                        anyLong()))
+                .thenReturn(Map.of("pkg1", List.of("1234567890"), "pkg2", List.of("1234567890")));
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        any(), eq(Persons.Query.SELECTION_TYPE_EMAIL), any(), anyLong()))
+                .thenReturn(Map.of());
+
+        MergedQueryTargets targets = mCalculator.calculateMissingForAll(null);
+
+        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE))
+                .containsExactly(
+                        personTarget(
+                                "auth1",
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                "person_key_1"),
+                        groupTarget(
+                                "auth1", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "group_key_1"),
+                        personTarget("auth1", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"),
+                        personTarget("auth2", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"));
+    }
+
+    @Test
+    public void calculateMissingForDirectory_whenPackageSpecified_onlyQueriesDirectory() {
+        stubCallLogs(
+                new LookupItem(LookupType.PERSON, "key_pkg1", "pkg1"),
+                new LookupItem(LookupType.PERSON, "key_pkg2", "pkg2"));
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
+                        any(), any(), any(), anyLong()))
+                .thenAnswer(invocation -> invocation.getArgument(2));
+
+        MergedQueryTargets targets = mCalculator.calculateMissingForDirectory("pkg1", null);
+
+        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE))
+                .containsExactly(
+                        personTarget(
+                                "auth1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key_pkg1"));
+    }
+
+    @Test
+    public void calculateMissingForRecentItems_whenRecentItemsPresent_returnsMatchingTargets() {
+        List<LookupItem> items =
+                List.of(
+                        new LookupItem(LookupType.PERSON, "recent_person", "pkg1"),
+                        new LookupItem(LookupType.GROUP, "recent_group", "pkg2"));
+        when(mMockCallLogsReader.readRecentVoipItems(anyInt())).thenReturn(items);
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
+                        eq("pkg1"), any(), eq(List.of("recent_person")), anyLong()))
+                .thenReturn(List.of("recent_person"));
+        when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValues(
+                        eq("pkg2"), any(), eq(List.of("recent_group")), anyLong()))
+                .thenReturn(List.of("recent_group"));
+
+        MergedQueryTargets targets = mCalculator.calculateMissingForRecentItems(null);
+
+        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE))
+                .containsExactly(
+                        personTarget(
+                                "auth1",
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                "recent_person"),
+                        groupTarget(
+                                "auth2",
+                                Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                "recent_group"));
+    }
+
+    @Test
+    public void calculateMissingForAll_whenCancelled_throwsOperationCanceledException() {
+        stubCallLogs(new LookupItem(LookupType.PERSON, "key", "pkg1"));
+        CancellationSignal signal = new CancellationSignal();
+        signal.cancel();
+
+        assertThrows(
+                OperationCanceledException.class,
+                () -> mCalculator.calculateMissingForAll(signal));
+    }
+
+    private void stubCallLogs(LookupItem... items) {
+        doAnswer(
+                        invocation -> {
+                            Consumer<List<LookupItem>> callback = invocation.getArgument(1);
+                            callback.accept(List.of(items));
+                            return null;
+                        })
+                .when(mMockCallLogsReader)
+                .readLookupKeys(anyInt(), any());
+    }
+
+    private void stubPhones(String... phones) {
+        doAnswer(
+                        invocation -> {
+                            Consumer<List<String>> callback = invocation.getArgument(1);
+                            callback.accept(List.of(phones));
+                            return null;
+                        })
+                .when(mMockContactsReader)
+                .readPhones(anyInt(), any());
+    }
+
+    private void stubEmails(String... emails) {
+        doAnswer(
+                        invocation -> {
+                            Consumer<List<String>> callback = invocation.getArgument(1);
+                            callback.accept(List.of(emails));
+                            return null;
+                        })
+                .when(mMockContactsReader)
+                .readEmails(anyInt(), any());
+    }
+
+    private static QueryTarget personTarget(String authority, String selectionType, String value) {
+        Uri uri = Persons.CONTENT_URI.buildUpon().authority(authority).build();
+        return new QueryTarget(uri, List.of(new QueryParam(selectionType, List.of(value))));
+    }
+
+    private static QueryTarget groupTarget(String authority, String selectionType, String value) {
+        Uri uri = Groups.CONTENT_URI.buildUpon().authority(authority).build();
+        return new QueryTarget(uri, List.of(new QueryParam(selectionType, List.of(value))));
+    }
+}

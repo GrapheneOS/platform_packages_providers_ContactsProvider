@@ -303,7 +303,7 @@ public class CallLogsReaderTest {
     }
 
     @Test
-    public void testReadLookupKeys_sqlSelectionPassed() {
+    public void readLookupKeys_passesVoipCallLogSelection() {
         mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
         mCallLogsReader.readLookupKeys(200, chunk -> {});
         Bundle queryArgs = mFakeProvider.getCapturedQueryArgs();
@@ -312,6 +312,39 @@ public class CallLogsReaderTest {
         assertThat(selection).isNotNull();
         assertThat(selection).contains(CallLog.Calls.CACHED_LOOKUP_URI);
         assertThat(selection).contains(CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME);
+    }
+
+    @Test
+    public void readRecentVoipItems_whenValidCursor_returnsLookupItems() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://com.android.people/persons/lookup/recent1",
+                                "com.example.voip/com.example.voip.MainActivity"
+                            },
+                            {
+                                "content://com.android.people/groups/lookup/recent2",
+                                "com.example.voip/com.example.voip.MainActivity"
+                            }
+                        }));
+
+        List<LookupItem> recentItems = mCallLogsReader.readRecentVoipItems(5);
+
+        assertThat(recentItems)
+                .containsExactly(
+                        new LookupItem(LookupType.PERSON, "recent1", "com.example.voip"),
+                        new LookupItem(LookupType.GROUP, "recent2", "com.example.voip"))
+                .inOrder();
+    }
+
+    @Test
+    public void readRecentVoipItems_whenEmptyCursor_returnsEmpty() {
+        mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
+
+        List<LookupItem> recentItems = mCallLogsReader.readRecentVoipItems(5);
+
+        assertThat(recentItems).isEmpty();
     }
 
     private static class FakeContentProvider extends ContentProvider {
