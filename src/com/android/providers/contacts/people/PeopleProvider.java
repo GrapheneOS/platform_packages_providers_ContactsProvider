@@ -45,6 +45,9 @@ import com.android.providers.contacts.people.prefetch.CallLogsReader;
 import com.android.providers.contacts.people.prefetch.ContactsReader;
 import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
 import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceFactory;
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceJobAdapter;
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.List;
@@ -73,6 +76,7 @@ public class PeopleProvider extends ContentProvider {
     private static final long DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS = 30000;
 
     private PeopleProviderDelegate mDelegate;
+    private PeopleMaintenanceJobAdapter mJobAdapter;
     private ThreadPoolExecutor mQueryExecutor;
     private ScheduledExecutorService mCancellationTimeoutExecutor;
     private ScheduledExecutorService mDirectoryExecutor;
@@ -133,6 +137,19 @@ public class PeopleProvider extends ContentProvider {
                                         Trace.endSection();
                                     }
                                 });
+
+        PeopleMaintenanceOrchestrator orchestrator =
+                PeopleMaintenanceFactory.create(
+                        context,
+                        directoryManager,
+                        singleDirectoryQuerier,
+                        notificationDependencyManager,
+                        callLogsReader,
+                        contactsReader,
+                        cacheDao,
+                        mDirectoryExecutor);
+
+        mJobAdapter = orchestrator.getJobAdapter();
 
         mDelegate =
                 new PeopleProviderDelegate(
@@ -258,5 +275,10 @@ public class PeopleProvider extends ContentProvider {
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
         throw new UnsupportedOperationException();
+    }
+
+    @NonNull
+    public PeopleMaintenanceJobAdapter getJobAdapter() {
+        return mJobAdapter;
     }
 }

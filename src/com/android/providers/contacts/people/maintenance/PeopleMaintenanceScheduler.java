@@ -1,0 +1,378 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License
+ */
+package com.android.providers.contacts.people.maintenance;
+
+import android.annotation.NonNull;
+import android.annotation.Nullable;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.app.job.JobWorkItem;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.util.Log;
+
+import com.android.internal.annotations.GuardedBy;
+import com.android.internal.annotations.VisibleForTesting;
+import com.android.providers.contacts.people.PeopleProviderDefaults;
+import com.android.providers.contacts.people.core.QueryArgsUtil;
+import com.android.providers.contacts.people.core.QueryParam;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * Schedules background maintenance work using {@link JobScheduler}. Manages rate-limiting state and
+ * debounces targeted sync requests.
+ */
+public class PeopleMaintenanceScheduler {
+    static final String TAG = "PeopleMaintenanceScheduler";
+
+    private final PeopleJobScheduler mJobScheduler;
+
+    private final Object mLock = new Object();
+
+    private final Handler mHandler;
+    private final TargetDebouncer mUnconstrainedDebouncer;
+    private final TargetDebouncer mIdleDebouncer;
+
+    // Set-based deduplication, tracking packages that have been enqueued but work not yet started.
+    @GuardedBy("mLock")
+    private final Set<String> mEnqueuedPackages = new HashSet<>();
+
+    // MergedQueryTargets-based deduplication, tracking targets that have been enqueued but work not
+    // yet started.
+    @GuardedBy("mLock")
+    private final MergedQueryTargets mEnqueuedTargets = new MergedQueryTargets();
+
+    PeopleMaintenanceScheduler(@NonNull Context context, @NonNull Handler handler) {
+        mJobScheduler = new PeopleJobScheduler(context);
+        mHandler = handler;
+
+        mUnconstrainedDebouncer =
+                new TargetDebouncer(
+                        mHandler,
+                        PeopleProviderDefaults.TARGETED_SYNC_DEBOUNCE_DELAY_MS,
+                        targets -> drainBuffer(targets, /* requireIdleAndCharging= */ false),
+                        mLock);
+        mIdleDebouncer =
+                new TargetDebouncer(
+                        mHandler,
+                        PeopleProviderDefaults.TARGETED_SYNC_DEBOUNCE_DELAY_MS,
+                        targets -> drainBuffer(targets, /* requireIdleAndCharging= */ true),
+                        mLock);
+    }
+
+    /** Shuts down the scheduler and releases resources. */
+    public void shutdown() {
+        mHandler.removeCallbacksAndMessages(null);
+    }
+
+    /** Schedules a periodic idle maintenance job. */
+    public void scheduleIdle() {
+        mJobScheduler.scheduleIdle();
+    }
+
+    /** Cancels all pending package-specific refresh jobs. */
+    public void cancelPackageRefreshes() {
+        mJobScheduler.cancelPackageRefreshes();
+        synchronized (mLock) {
+            mEnqueuedPackages.clear();
+        }
+    }
+
+    /** Enqueues a refresh job for a specific package. */
+    public void enqueuePackageRefresh(@NonNull String packageName) {
+        synchronized (mLock) {
+            // If a package is already enqueued, no need to enqueue again.
+            if (!mEnqueuedPackages.add(packageName)) {
+                return;
+            }
+        }
+        // If the job fails to be enqueued, remove it from the set of enqueued packages.
+        if (!mJobScheduler.enqueuePackageRefresh(packageName)) {
+            synchronized (mLock) {
+                mEnqueuedPackages.remove(packageName);
+            }
+        }
+    }
+
+    /** Enqueues a targeted sync request, debouncing multiple requests. */
+    public void enqueueTargetRefresh(
+            @NonNull MergedQueryTargets targets, boolean requireIdleAndCharging) {
+        if (requireIdleAndCharging) {
+            mIdleDebouncer.add(targets);
+        } else {
+            mUnconstrainedDebouncer.add(targets);
+        }
+    }
+
+    /**
+     * Callback to notify the scheduler that a job has started execution. Updates internal tracking
+     * of enqueued work.
+     */
+    public void notifyWorkStarted(
+            int jobId, @Nullable String packageName, @Nullable MergedQueryTargets targets) {
+        switch (jobId) {
+            case PeopleJobScheduler.PACKAGE_UNCONSTRAINED_JOB_ID -> {
+                if (packageName == null) {
+                    Log.e(TAG, "Expecting non-null packageName for package-specific job");
+                    return;
+                }
+                synchronized (mLock) {
+                    mEnqueuedPackages.remove(packageName);
+                }
+            }
+            case PeopleJobScheduler.TARGET_UNCONSTRAINED_JOB_ID,
+                    PeopleJobScheduler.TARGET_IDLE_CHARGING_JOB_ID -> {
+                if (targets == null) {
+                    Log.e(TAG, "Expecting non-null targets for target-specific job");
+                    return;
+                }
+                synchronized (mLock) {
+                    mEnqueuedTargets.removeAll(targets);
+                }
+            }
+        }
+    }
+
+    /** Callback to notify the scheduler that a job has finished execution. */
+    public void notifyWorkFinished(
+            int jobId, @Nullable String packageName, @Nullable MergedQueryTargets targets) {
+        // TODO: b/461859503 - maybe this is a good place to notify URIs.
+    }
+
+    private void drainBuffer(MergedQueryTargets buffer, boolean requireIdleAndCharging) {
+        if (buffer == null || buffer.isEmpty()) return;
+
+        // If some targets are already enqueued, no need to enqueue these targets again.
+        synchronized (mLock) {
+            buffer.removeAll(mEnqueuedTargets);
+            if (buffer.isEmpty()) return;
+            mEnqueuedTargets.addAll(buffer);
+        }
+        MergedQueryTargets successfullyEnqueued =
+                mJobScheduler.enqueueTargets(buffer, requireIdleAndCharging);
+
+        // If some targets failed to be enqueued, remove them from the set of enqueued targets.
+        if (successfullyEnqueued.isEmpty()) {
+            synchronized (mLock) {
+                mEnqueuedTargets.removeAll(buffer);
+            }
+        } else if (successfullyEnqueued.size() < buffer.size()) {
+            buffer.removeAll(successfullyEnqueued);
+            synchronized (mLock) {
+                mEnqueuedTargets.removeAll(buffer);
+            }
+        }
+    }
+}
+
+/** Utility to debounce and buffer {@link MergedQueryTargets} requests before processing. */
+class TargetDebouncer {
+    private final Handler mHandler;
+    private final long mDelayMs;
+    private final Consumer<MergedQueryTargets> mOnFlush;
+    private final Object mLock;
+    private final Runnable mRunnable = this::flush;
+
+    @GuardedBy("mLock")
+    private MergedQueryTargets mBuffer = new MergedQueryTargets();
+
+    TargetDebouncer(
+            @NonNull Handler handler,
+            long delayMs,
+            @NonNull Consumer<MergedQueryTargets> onFlush,
+            @NonNull Object lock) {
+        mHandler = handler;
+        mDelayMs = delayMs;
+        mOnFlush = onFlush;
+        mLock = lock;
+    }
+
+    void add(@NonNull MergedQueryTargets targets) {
+        synchronized (mLock) {
+            mBuffer.addAll(targets);
+            mHandler.removeCallbacks(mRunnable);
+            mHandler.postDelayed(mRunnable, mDelayMs);
+        }
+    }
+
+    private void flush() {
+        MergedQueryTargets targetsToDrain;
+        synchronized (mLock) {
+            if (mBuffer.isEmpty()) return;
+            targetsToDrain = mBuffer;
+            mBuffer = new MergedQueryTargets();
+        }
+        mOnFlush.accept(targetsToDrain);
+    }
+}
+
+/** Schedules maintenance jobs using {@link JobScheduler}. */
+class PeopleJobScheduler {
+    /**
+     * Job ID for maintenance jobs that prefetch all directories when device is idle and charging.
+     */
+    static final int IDLE_JOB_ID = 201;
+
+    /**
+     * Job ID for maintenance jobs that refresh a specific package's directory without idle or
+     * charging constraints.
+     */
+    static final int PACKAGE_UNCONSTRAINED_JOB_ID = 202;
+
+    /**
+     * Job ID for maintenance jobs that refresh specific targets without idle or charging
+     * constraints.
+     */
+    static final int TARGET_UNCONSTRAINED_JOB_ID = 203;
+
+    /**
+     * Job ID for maintenance jobs that refresh specific targets with idle and charging constraints.
+     */
+    static final int TARGET_IDLE_CHARGING_JOB_ID = 204;
+
+    private final JobScheduler mJobScheduler;
+    private final ComponentName mServiceComponent;
+
+    PeopleJobScheduler(@NonNull Context context) {
+        Context appContext = context.getApplicationContext();
+        Context ctx = appContext != null ? appContext : context;
+        mJobScheduler = ctx.getSystemService(JobScheduler.class);
+        mServiceComponent = new ComponentName(ctx, PeopleMaintenanceJobService.class);
+    }
+
+    /** Schedules a global maintenance job. See {@link IDLE_JOB_ID}. */
+    void scheduleIdle() {
+        if (mJobScheduler == null) return;
+        if (mJobScheduler.getPendingJob(IDLE_JOB_ID) != null) return;
+
+        int result =
+                mJobScheduler.schedule(
+                        createJobInfo(IDLE_JOB_ID, /* requireIdleAndCharging= */ true));
+        if (result != JobScheduler.RESULT_SUCCESS) {
+            Log.e(PeopleMaintenanceScheduler.TAG, "Failed to schedule idle job: " + result);
+        }
+    }
+
+    /**
+     * Cancels all pending package-specific refresh jobs. See {@link PACKAGE_UNCONSTRAINED_JOB_ID}.
+     */
+    void cancelPackageRefreshes() {
+        if (mJobScheduler != null) {
+            mJobScheduler.cancel(PACKAGE_UNCONSTRAINED_JOB_ID);
+        }
+    }
+
+    /** Enqueues a package-specific refresh job. See {@link PACKAGE_UNCONSTRAINED_JOB_ID}. */
+    boolean enqueuePackageRefresh(String packageName) {
+        if (mJobScheduler == null) return false;
+
+        JobWorkItem workItem = MaintenanceWork.packageWork(packageName);
+        int result =
+                mJobScheduler.enqueue(createJobInfo(PACKAGE_UNCONSTRAINED_JOB_ID, false), workItem);
+        if (result != JobScheduler.RESULT_SUCCESS) {
+            Log.e(
+                    PeopleMaintenanceScheduler.TAG,
+                    "Failed to enqueue package refresh for " + packageName + ": " + result);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Enqueues a targeted sync request. See {@link TARGET_UNCONSTRAINED_JOB_ID} and {@link
+     * TARGET_IDLE_CHARGING_JOB_ID}.
+     */
+    MergedQueryTargets enqueueTargets(MergedQueryTargets targets, boolean requireIdleAndCharging) {
+        MergedQueryTargets successfullyEnqueued = new MergedQueryTargets();
+        if (mJobScheduler == null || targets == null || targets.isEmpty()) {
+            return successfullyEnqueued;
+        }
+
+        int jobId =
+                requireIdleAndCharging ? TARGET_IDLE_CHARGING_JOB_ID : TARGET_UNCONSTRAINED_JOB_ID;
+        JobInfo jobInfo = createJobInfo(jobId, requireIdleAndCharging);
+        for (QueryTarget qt :
+                targets.getChunkedTargets(
+                        PeopleProviderDefaults.MAX_BINDER_TRANSACTION_CHUNK_SIZE)) {
+            JobWorkItem workItem = MaintenanceWork.targetWork(qt);
+            int result = mJobScheduler.enqueue(jobInfo, workItem);
+            if (result == JobScheduler.RESULT_SUCCESS) {
+                successfullyEnqueued.add(qt);
+            } else {
+                Log.e(
+                        PeopleMaintenanceScheduler.TAG,
+                        "Failed to enqueue target " + qt.uri() + ": " + result);
+            }
+        }
+        return successfullyEnqueued;
+    }
+
+    private JobInfo createJobInfo(int jobId, boolean requireIdleAndCharging) {
+        return new JobInfo.Builder(jobId, mServiceComponent)
+                .setRequiresDeviceIdle(requireIdleAndCharging)
+                .setRequiresCharging(requireIdleAndCharging)
+                .build();
+    }
+}
+
+/** Utility class to encode parameters into {@link JobWorkItem}s and decode them back. */
+class MaintenanceWork {
+    private static final String EXTRA_PKG = "pkg";
+    private static final String EXTRA_URI = "uri";
+    private static final String EXTRA_QUERY_ARGS = "queryArgs";
+
+    static JobWorkItem packageWork(String packageName) {
+        return new JobWorkItem(new Intent().putExtra(EXTRA_PKG, packageName));
+    }
+
+    static JobWorkItem targetWork(QueryTarget target) {
+        Intent intent =
+                new Intent()
+                        .putExtra(EXTRA_URI, target.uri())
+                        .putExtra(EXTRA_QUERY_ARGS, target.queryArgs());
+        return new JobWorkItem(intent);
+    }
+
+    @Nullable
+    static String getPackage(JobWorkItem work) {
+        Intent intent = work.getIntent();
+        return intent != null ? intent.getStringExtra(EXTRA_PKG) : null;
+    }
+
+    @Nullable
+    static QueryTarget getTarget(JobWorkItem work) {
+        Intent intent = work.getIntent();
+        if (intent == null) {
+            return null;
+        }
+        Uri uri = intent.getParcelableExtra(EXTRA_URI, Uri.class);
+        Bundle queryArgs = intent.getParcelableExtra(EXTRA_QUERY_ARGS, Bundle.class);
+        if (uri == null || queryArgs == null) {
+            return null;
+        }
+        List<QueryParam> params = QueryArgsUtil.unpackQueries(queryArgs);
+        return new QueryTarget(uri, params);
+    }
+}
