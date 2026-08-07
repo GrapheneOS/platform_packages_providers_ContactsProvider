@@ -15,3 +15,6 @@
 -keepclassmembers class * {
   @com.android.providers.contacts.util.NeededForTesting *;
 }
+
+# TODO: b/461859503 - Remove after development is complete.
+-keep class com.android.providers.contacts.people.maintenance.** { *; }
