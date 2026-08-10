@@ -27,6 +27,7 @@ import android.database.Cursor;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
+import com.android.providers.contacts.RenamingDelegatingContext;
 
 import static com.android.providers.contacts.people.directory.PeopleDirectoryTestUtils.createProviderInfo;
 
@@ -50,7 +51,9 @@ public class PeopleDirectoryDaoTest {
 
     @Before
     public void setUp() {
-        mContext = ApplicationProvider.getApplicationContext();
+        mContext =
+                new RenamingDelegatingContext(
+                        ApplicationProvider.getApplicationContext(), "test_");
         // Delete any existing database
         mContext.deleteDatabase(PeopleDirectoryDbHelper.DATABASE_NAME);
         mDbHelper = new PeopleDirectoryDbHelper(mContext);

@@ -15,6 +15,10 @@
  */
 package com.android.providers.contacts.people.prefetch;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -22,14 +26,14 @@ import static org.mockito.Mockito.when;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.provider.CallLog;
 import android.provider.ContactsContract;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
-import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 
 import org.junit.After;
 import org.junit.Before;
@@ -38,8 +42,8 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
-import java.util.Arrays;
-import java.util.function.Supplier;
+import java.util.ArrayList;
+import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
 @SmallTest
@@ -47,21 +51,16 @@ public class PeopleChangeObserverTest {
 
     private Context mContext;
     private ContentResolver mContentResolver;
-    @Mock private PeopleDirectoryManager mDirectoryManager;
-    @Mock private PrefetchingQueue mPrefetchingQueue;
+    @Mock private PeopleMaintenanceOrchestrator mOrchestrator;
 
     private PeopleChangeObserver mChangeObserver;
-    private long mOriginalDelay;
 
     @Before
     public void setUp() {
         MockitoAnnotations.initMocks(this);
         mContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
         mContentResolver = mContext.getContentResolver();
-        mChangeObserver =
-                new PeopleChangeObserver(mContext, mDirectoryManager, () -> mPrefetchingQueue);
-        mOriginalDelay = PeopleChangeObserver.sDebounceDelayMs;
-        PeopleChangeObserver.sDebounceDelayMs = 0L; // Speed up tests
+        mChangeObserver = new PeopleChangeObserver(mContext, mOrchestrator, 0L);
     }
 
     @After
@@ -69,7 +68,6 @@ public class PeopleChangeObserverTest {
         if (mChangeObserver != null) {
             mChangeObserver.shutdown();
         }
-        PeopleChangeObserver.sDebounceDelayMs = mOriginalDelay;
     }
 
     @Test
@@ -79,19 +77,25 @@ public class PeopleChangeObserverTest {
     }
 
     @Test
-    public void testOnChange_triggersPrefetch() throws Throwable {
+    public void testOnChangeContacts_triggersGlobalSync() throws Throwable {
         mChangeObserver.startObserving();
 
-        PeopleDirectoryInfo dir1 = new PeopleDirectoryInfo(1, "auth1", "pkg1");
-        PeopleDirectoryInfo dir2 = new PeopleDirectoryInfo(2, "auth2", "pkg2");
-        when(mDirectoryManager.getAllDirectoryInfos()).thenReturn(Arrays.asList(dir1, dir2));
+        // Trigger change via real ContentResolver
+        mContentResolver.notifyChange(ContactsContract.AUTHORITY_URI, null);
+
+        // Verify global sync is requested
+        verify(mOrchestrator, timeout(1000).atLeastOnce()).requestGlobalSync();
+    }
+
+    @Test
+    public void testOnChangeCallLog_triggersTargetedSync() throws Throwable {
+        mChangeObserver.startObserving();
 
         // Trigger change via real ContentResolver
-        mContentResolver.notifyChange(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, null);
+        mContentResolver.notifyChange(CallLog.Calls.CONTENT_URI, null);
 
-        // Wait for background HandlerThread to process and push to queue using timeout
-        verify(mPrefetchingQueue, timeout(1000)).push(dir1);
-        verify(mPrefetchingQueue, timeout(1000)).push(dir2);
+        // Verify targeted sync is requested
+        verify(mOrchestrator, timeout(1000)).requestSyncForCallLogChanges();
     }
 
     @Test
@@ -99,16 +103,14 @@ public class PeopleChangeObserverTest {
         mChangeObserver.startObserving();
         mChangeObserver.stopObserving();
 
-        PeopleDirectoryInfo dir1 = new PeopleDirectoryInfo(1, "auth1", "pkg1");
-        when(mDirectoryManager.getAllDirectoryInfos()).thenReturn(Arrays.asList(dir1));
-
         // Trigger change
-        mContentResolver.notifyChange(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, null);
+        mContentResolver.notifyChange(ContactsContract.AUTHORITY_URI, null);
+        mContentResolver.notifyChange(CallLog.Calls.CONTENT_URI, null);
 
         // Wait brief period for any async callbacks that shouldn't occur
         Thread.sleep(100);
 
-        // Verify it was NOT called
-        verifyNoInteractions(mPrefetchingQueue);
+        // Verify no interactions
+        verifyNoInteractions(mOrchestrator);
     }
 }

@@ -26,73 +26,79 @@ import android.provider.CallLog;
 import android.provider.ContactsContract;
 import android.util.Log;
 
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
-import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
+import java.util.List;
+
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.util.NeededForTesting;
 
-import java.util.List;
-import java.util.function.Supplier;
-
 /**
- * Monitors Contacts (CP2) and VoIP Call Log changes to trigger background prefetching.
+ * Monitors Contacts (CP2) and VoIP Call Log changes to trigger background maintenance.
  *
  * <p>This class is solely responsible for observing platform databases (CP2 and CallLog),
- * debouncing consecutive change notifications, and enqueuing tasks to {@link PrefetchingQueue}.
+ * debouncing consecutive change notifications, and evaluating triggers with {@link
+ * PeopleMaintenanceOrchestrator}.
  */
 @NeededForTesting
 public class PeopleChangeObserver {
     private static final String TAG = "PeopleChangeObserver";
-    @NeededForTesting static long sDebounceDelayMs = 5000L; // 5 seconds
 
     private final Context mContext;
     private final ContentResolver mContentResolver;
-    private final PeopleDirectoryManager mDirectoryManager;
-    private final Supplier<PrefetchingQueue> mPrefetchingQueueSupplier;
+    private final PeopleMaintenanceOrchestrator mOrchestrator;
+    private final long mContentChangesDebounceMs;
     private final HandlerThread mHandlerThread;
     private final Handler mHandler;
 
-    private final ContentObserver mObserver;
+    private final ContentObserver mContactsObserver;
+    private final ContentObserver mCallLogObserver;
     private boolean mRegistered = false;
 
-    private final Runnable mOnChangeRunnable;
+    private final Runnable mOnContactsChangeRunnable;
+    private final Runnable mOnCallLogChangeRunnable;
 
     /**
      * @param context Application context.
-     * @param directoryManager Directory manager for retrieving discovered directories.
-     * @param prefetchingQueueSupplier Supplier for obtaining the active {@link PrefetchingQueue}.
+     * @param orchestrator Orchestrator to route changes.
+     * @param contentChangesDebounceMs Debounce delay in milliseconds for content changes.
      */
     public PeopleChangeObserver(
             @NonNull Context context,
-            @NonNull PeopleDirectoryManager directoryManager,
-            @NonNull Supplier<PrefetchingQueue> prefetchingQueueSupplier) {
+            @NonNull PeopleMaintenanceOrchestrator orchestrator,
+            long contentChangesDebounceMs) {
         mContext = context;
         mContentResolver = mContext.getContentResolver();
-        mDirectoryManager = directoryManager;
-        mPrefetchingQueueSupplier = prefetchingQueueSupplier;
+        mOrchestrator = orchestrator;
+        mContentChangesDebounceMs = contentChangesDebounceMs;
 
         mHandlerThread = new HandlerThread("PeopleChangeObserverThread");
         mHandlerThread.start();
         mHandler = new Handler(mHandlerThread.getLooper());
 
-        mOnChangeRunnable =
+        mOnContactsChangeRunnable =
                 () -> {
                     if (Log.isLoggable(TAG, Log.DEBUG)) {
-                        Log.d(TAG, "Debounced change triggered. Enqueuing prefetch tasks.");
+                        Log.d(TAG, "Debounced change triggered. Requesting global sync.");
                     }
-                    PrefetchingQueue queue = mPrefetchingQueueSupplier.get();
-                    List<PeopleDirectoryInfo> directories =
-                            mDirectoryManager.getAllDirectoryInfos();
-                    for (PeopleDirectoryInfo directory : directories) {
-                        queue.push(directory);
-                    }
+                    mOrchestrator.requestGlobalSync();
                 };
-
-        mObserver =
+        mOnCallLogChangeRunnable =
+                () -> {
+                    mOrchestrator.requestSyncForCallLogChanges();
+                };
+        mContactsObserver =
                 new ContentObserver(mHandler) {
                     @Override
                     public void onChange(boolean selfChange, Uri uri) {
-                        mHandler.removeCallbacks(mOnChangeRunnable);
-                        mHandler.postDelayed(mOnChangeRunnable, sDebounceDelayMs);
+                        mHandler.removeCallbacks(mOnContactsChangeRunnable);
+                        mHandler.postDelayed(mOnContactsChangeRunnable, mContentChangesDebounceMs);
+                    }
+                };
+        mCallLogObserver =
+                new ContentObserver(mHandler) {
+                    @Override
+                    public void onChange(boolean selfChange, Uri uri) {
+                        mHandler.removeCallbacks(mOnCallLogChangeRunnable);
+                        mHandler.postDelayed(mOnCallLogChangeRunnable, mContentChangesDebounceMs);
                     }
                 };
     }
@@ -102,8 +108,9 @@ public class PeopleChangeObserver {
         if (mRegistered) {
             return;
         }
-        mContentResolver.registerContentObserver(ContactsContract.AUTHORITY_URI, true, mObserver);
-        mContentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, mObserver);
+        mContentResolver.registerContentObserver(
+                ContactsContract.AUTHORITY_URI, true, mContactsObserver);
+        mContentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, mCallLogObserver);
         mRegistered = true;
         Log.i(TAG, "Started observing CP2 and Call Log changes.");
     }
@@ -113,8 +120,10 @@ public class PeopleChangeObserver {
         if (!mRegistered) {
             return;
         }
-        mContentResolver.unregisterContentObserver(mObserver);
-        mHandler.removeCallbacks(mOnChangeRunnable);
+        mContentResolver.unregisterContentObserver(mContactsObserver);
+        mContentResolver.unregisterContentObserver(mCallLogObserver);
+        mHandler.removeCallbacks(mOnContactsChangeRunnable);
+        mHandler.removeCallbacks(mOnCallLogChangeRunnable);
         mRegistered = false;
         Log.i(TAG, "Stopped observing CP2 and Call Log changes.");
     }

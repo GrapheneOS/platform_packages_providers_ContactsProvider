@@ -27,6 +27,9 @@ import android.util.Log;
 
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
+import com.android.providers.contacts.people.maintenance.MergedQueryTargets;
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
+import com.android.providers.contacts.people.maintenance.QueryTarget;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
@@ -53,6 +56,7 @@ public class PeopleDirectoryQueryDispatcher {
     private final ScheduledExecutorService mCancellationTimeoutExecutor;
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
+    private final PeopleMaintenanceOrchestrator mMaintenanceOrchestrator;
 
     private record TargetPartition(
             @NonNull List<PeopleModels.PeopleQueryResult> cachedResults,
@@ -66,16 +70,19 @@ public class PeopleDirectoryQueryDispatcher {
      *     timeouts.
      * @param singleDirectoryQuerier The querier to perform queries on a single directory.
      * @param notificationDependencyManager The manager to handle notification URI dependencies.
+     * @param maintenanceOrchestrator The maintenance orchestrator to route sync requests.
      */
     public PeopleDirectoryQueryDispatcher(
             ThreadPoolExecutor queryExecutor,
             ScheduledExecutorService cancellationTimeoutExecutor,
             SinglePeopleDirectoryQuerier singleDirectoryQuerier,
-            NotificationDependencyManager notificationDependencyManager) {
+            NotificationDependencyManager notificationDependencyManager,
+            PeopleMaintenanceOrchestrator maintenanceOrchestrator) {
         mQueryExecutor = queryExecutor;
         mCancellationTimeoutExecutor = cancellationTimeoutExecutor;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
+        mMaintenanceOrchestrator = maintenanceOrchestrator;
     }
 
     /**
@@ -99,12 +106,26 @@ public class PeopleDirectoryQueryDispatcher {
         TargetPartition partition =
                 queryCacheAndPartitionTargets(targets, originalUri, notificationUri);
 
-        // 2. If cache miss occurred, trigger asynchronous backfill ONLY for missing targets
+        // 2. If cache miss occurred, trigger targeted sync request via maintenance orchestrator
         if (!partition.missTargets().isEmpty()) {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
-                Log.d(TAG, "Cache miss detected. Triggering asynchronous fast priority backfill.");
+                Log.d(
+                        TAG,
+                        "Cache miss detected. Triggering targeted sync via maintenance"
+                                + " orchestrator.");
             }
-            dispatchQueriesForBackfillAsync(partition.missTargets(), originalUri, notificationUri);
+            // TODO: b/461859503 - make PeopleMaintenanceOrchestrator API support taking
+            // MergedQueryTargets
+            for (QueryArgsUtil.DirectoryQueryTarget target : partition.missTargets()) {
+                List<QueryParam> params = QueryArgsUtil.unpackQueries(target.queryArgs());
+                if (!params.isEmpty()) {
+                    mMaintenanceOrchestrator.requestTargetedSync(
+                            originalUri,
+                            params,
+                            /* isTriggeredByNewCallLog= */ false,
+                            /* isTriggeredByVoipAppRequest= */ false);
+                }
+            }
         }
 
         // 3. Convert results or return empty MatrixCursor fallback
@@ -187,97 +208,5 @@ public class PeopleDirectoryQueryDispatcher {
         extras.putParcelable(PeopleContract.EXTRA_NOTIFICATION_URI, notificationUri);
         resultCursor.setExtras(extras);
         return resultCursor;
-    }
-
-    /** Asynchronously dispatches backfill queries to the fixed thread pool. */
-    private void dispatchQueriesForBackfillAsync(
-            @NonNull List<QueryArgsUtil.DirectoryQueryTarget> targets,
-            @NonNull Uri originalUri,
-            @NonNull Uri notificationUri) {
-        if (targets.isEmpty()) return;
-
-        AtomicInteger remainingTasks = new AtomicInteger(targets.size());
-        AtomicBoolean cacheUpdated = new AtomicBoolean(false);
-
-        for (QueryArgsUtil.DirectoryQueryTarget target : targets) {
-            executeSingleBackfillTask(
-                    target, originalUri, notificationUri, remainingTasks, cacheUpdated);
-        }
-    }
-
-    private void executeSingleBackfillTask(
-            @NonNull QueryArgsUtil.DirectoryQueryTarget target,
-            @NonNull Uri originalUri,
-            @NonNull Uri notificationUri,
-            @NonNull AtomicInteger remainingTasks,
-            @NonNull AtomicBoolean cacheUpdated) {
-        PeopleDirectoryInfo directory = target.directory();
-        Bundle singleArgs = target.queryArgs();
-        Uri singleUri = originalUri.buildUpon().authority(directory.authority).clearQuery().build();
-
-        mQueryExecutor.execute(
-                () -> {
-                    AtomicBoolean completedOrCancelled = new AtomicBoolean(false);
-                    CancellationSignal cancelSignal = new CancellationSignal();
-
-                    // Instantly schedule active execution cancellation timer.
-                    ScheduledFuture<?> timer = null;
-                    try {
-                        timer =
-                                mCancellationTimeoutExecutor.schedule(
-                                        () -> {
-                                            if (completedOrCancelled.compareAndSet(false, true)) {
-                                                Log.w(
-                                                        TAG,
-                                                        "Directory backfill timed out: "
-                                                                + directory.packageName);
-                                                cancelSignal.cancel();
-                                                checkBatchCompletionAndNotify(
-                                                        remainingTasks,
-                                                        cacheUpdated,
-                                                        singleUri,
-                                                        singleArgs);
-                                            }
-                                        },
-                                        PER_DIRECTORY_TIMEOUT_MS,
-                                        TimeUnit.MILLISECONDS);
-
-                        PeopleModels.PeopleQueryResult res =
-                                mSingleDirectoryQuerier.query(
-                                        directory, singleUri, singleArgs, cancelSignal);
-                        if (completedOrCancelled.compareAndSet(false, true)) {
-                            timer.cancel(false);
-                            if (res != null) {
-                                cacheUpdated.set(true);
-                            }
-                            checkBatchCompletionAndNotify(
-                                    remainingTasks, cacheUpdated, singleUri, singleArgs);
-                        }
-                    } catch (Exception e) {
-                        if (completedOrCancelled.compareAndSet(false, true)) {
-                            if (timer != null) {
-                                timer.cancel(false);
-                            }
-                            Log.e(
-                                    TAG,
-                                    "Directory backfill task failed for " + directory.packageName,
-                                    e);
-                            checkBatchCompletionAndNotify(
-                                    remainingTasks, cacheUpdated, singleUri, singleArgs);
-                        }
-                    }
-                });
-    }
-
-    private void checkBatchCompletionAndNotify(
-            @NonNull AtomicInteger remainingTasks,
-            @NonNull AtomicBoolean cacheUpdated,
-            @NonNull Uri dependencyUri,
-            @Nullable Bundle dependencyArgs) {
-        // Only notify if the backfill batch finishes its run (all successful, failed, or
-        // cancelled), and at least one backfill task was successful
-        if (remainingTasks.decrementAndGet() == 0 && cacheUpdated.get()) {
-            mNotificationDependencyManager.notifyDependents(dependencyUri, dependencyArgs);
-        }
     }
 }
