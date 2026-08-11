@@ -8687,7 +8687,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     private static final Set<String> MODIFIED_KEY_SET_FOR_ENTERPRISE_FILTER =
             new ArraySet<String>(Arrays.asList(new String[] {
-                ContactsContract.DIRECTORY_PARAM_KEY
+                ContactsContract.DIRECTORY_PARAM_KEY,
+                Directory.CALLER_PACKAGE_PARAM_KEY
             }));
 
     /**
