@@ -186,47 +186,11 @@ public class SinglePeopleDirectoryQuerier {
     }
 
     /**
-     * Queries the given URI and queryArgs.
+     * Queries the given URI using ONLY cached results. Returns null on a cache miss.
      *
-     * <p>The URI should be one that has the authority of a People Directory.
-     *
-     * <p>First, it will try to use cached results. If there is a cache miss, it will query the
-     * directory and update the cache with the results.
+     * <p>URI and queryArgs have to be the People Directory URI and query args, not the platform
+     * URI.
      */
-    @NeededForTesting
-    public PeopleModels.PeopleQueryResult query(
-            @NonNull PeopleDirectoryInfo directory,
-            @NonNull Uri uri,
-            @Nullable Bundle queryArgs,
-            @Nullable CancellationSignal cancellationSignal) {
-        QueryType type = matchUri(uri);
-        if (type == null) {
-            if (Log.isLoggable(TAG, Log.ERROR)) {
-                Log.e(TAG, "Unsupported URI: " + uri);
-            }
-            throw new IllegalArgumentException("Unsupported URI: " + uri);
-        }
-        type.validateQueryArgs(queryArgs);
-
-        PeopleModels.PeopleQueryResult cachedResult = queryCached(directory, uri, queryArgs, type);
-        if (cachedResult != null) {
-            return cachedResult;
-        }
-
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(
-                    TAG,
-                    "Cache miss, querying directory: "
-                            + directory.authority
-                            + ", "
-                            + uri
-                            + ", "
-                            + queryArgs);
-        }
-        return queryUncached(directory, uri, queryArgs, cancellationSignal, type);
-    }
-
-    /** Queries the given URI using ONLY cached results. Returns null on a cache miss. */
     @NeededForTesting
     public @Nullable PeopleModels.PeopleQueryResult queryCachedOnly(
             @NonNull PeopleDirectoryInfo directory, @NonNull Uri uri, @Nullable Bundle queryArgs) {

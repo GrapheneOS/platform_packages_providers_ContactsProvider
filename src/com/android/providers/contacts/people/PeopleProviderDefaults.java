@@ -15,6 +15,8 @@
  */
 package com.android.providers.contacts.people;
 
+import android.provider.DeviceConfig;
+
 import java.util.concurrent.TimeUnit;
 
 /** Default configuration values for PeopleProvider. */
@@ -33,12 +35,23 @@ public final class PeopleProviderDefaults {
     /** Chunk size for reading contacts and call logs. */
     public static final int CHUNK_SIZE = 200;
 
-    /** Debounce delay for database change notifications. */
-    public static final long CHANGE_OBSERVER_DEBOUNCE_DELAY_MS = 1000L;
-
     /** Debounce delay for targeted sync requests. */
     public static final long TARGETED_SYNC_DEBOUNCE_DELAY_MS = 500L;
 
     /** Debounce delay for directory discovery on package changes. */
     public static final long DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS = 30000L;
+
+    /**
+     * Key for DeviceConfig property controlling debounce delay for database change notifications.
+     */
+    public static final String KEY_CONTENT_CHANGES_DEBOUNCE_DELAY_MS =
+            "content_changes_debounce_delay_ms";
+
+    /** Returns the debounce delay for database change notifications. */
+    public static long getContentChangesDebounceMs() {
+        return DeviceConfig.getLong(
+                DeviceConfig.NAMESPACE_CONTACTS_PROVIDER,
+                KEY_CONTENT_CHANGES_DEBOUNCE_DELAY_MS,
+                1000L);
+    }
 }

@@ -41,13 +41,13 @@ import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
+import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
+import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.android.providers.contacts.people.prefetch.PeopleChangeObserver;
-import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
-import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import com.android.providers.contacts.util.ManageContactsPermissionHelper;
 
 import java.util.List;
@@ -70,13 +70,11 @@ public class PeopleProviderDelegate {
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleDirectoryQueryDispatcher mQueryDispatcher;
-    private final PeopleDirectoryPrefetcher mPrefetcher;
+    private final PeopleMaintenanceOrchestrator mOrchestrator;
     private final ScheduledExecutorService mDirectoryExecutor;
     private final Object mDiscoverDirectoriesLock = new Object();
     private final Supplier<Long> mDiscoverDirectoriesDebounceDelayMsSupplier;
     private Future<?> mDiscoverDirectoriesFuture;
-    private final Supplier<PrefetchingQueue> mPrefetchingQueueSupplier;
-    private PrefetchingQueue mPrefetchingQueue;
 
     private BroadcastReceiver mPackageChangeReceiver;
     private PeopleChangeObserver mChangeObserver;
@@ -85,16 +83,14 @@ public class PeopleProviderDelegate {
      * Constructor for PeopleProviderDelegate. All major dependencies are passed in to allow full
      * mocking in tests.
      */
-
     public PeopleProviderDelegate(
             @NonNull Context context,
             @NonNull PeopleDirectoryManager directoryManager,
             @NonNull SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             @NonNull NotificationDependencyManager notificationDependencyManager,
             @NonNull PeopleCacheDao cacheDao,
-            @NonNull PeopleDirectoryPrefetcher prefetcher,
             @NonNull PeopleDirectoryQueryDispatcher queryDispatcher,
-            @NonNull Supplier<PrefetchingQueue> prefetchingQueueSupplier,
+            @NonNull PeopleMaintenanceOrchestrator orchestrator,
             @NonNull ScheduledExecutorService directoryExecutor,
             @NonNull Supplier<Long> discoverDirectoriesDebounceDelayMsSupplier) {
         mContext = context;
@@ -102,18 +98,10 @@ public class PeopleProviderDelegate {
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
         mCacheDao = cacheDao;
-        mPrefetcher = prefetcher;
         mQueryDispatcher = queryDispatcher;
-        mPrefetchingQueueSupplier = prefetchingQueueSupplier;
+        mOrchestrator = orchestrator;
         mDirectoryExecutor = directoryExecutor;
         mDiscoverDirectoriesDebounceDelayMsSupplier = discoverDirectoriesDebounceDelayMsSupplier;
-    }
-
-    private synchronized PrefetchingQueue getPrefetchingQueue() {
-        if (mPrefetchingQueue == null) {
-            mPrefetchingQueue = mPrefetchingQueueSupplier.get();
-        }
-        return mPrefetchingQueue;
     }
 
     public boolean onCreate() {
@@ -124,7 +112,10 @@ public class PeopleProviderDelegate {
         discoverDirectories(0);
         registerPackageChangeReceiver();
         mChangeObserver =
-                new PeopleChangeObserver(mContext, mDirectoryManager, this::getPrefetchingQueue);
+                new PeopleChangeObserver(
+                        mContext,
+                        mOrchestrator,
+                        PeopleProviderDefaults.getContentChangesDebounceMs());
         mChangeObserver.startObserving();
         return true;
     }
@@ -134,16 +125,17 @@ public class PeopleProviderDelegate {
             if (mDiscoverDirectoriesFuture != null) {
                 mDiscoverDirectoriesFuture.cancel(false);
             }
-            mDiscoverDirectoriesFuture = mDirectoryExecutor.schedule(
-                    () -> {
-                        try {
-                            mDirectoryManager.discoverAndSyncDirectories();
-                        } catch (Exception e) {
-                            Log.e(TAG, "Failed to discover directories", e);
-                        }
-                    },
-                    debounceMs,
-                    TimeUnit.MILLISECONDS);
+            mDiscoverDirectoriesFuture =
+                    mDirectoryExecutor.schedule(
+                            () -> {
+                                try {
+                                    mDirectoryManager.discoverAndSyncDirectories();
+                                } catch (Exception e) {
+                                    Log.e(TAG, "Failed to discover directories", e);
+                                }
+                            },
+                            debounceMs,
+                            TimeUnit.MILLISECONDS);
         }
     }
 
@@ -182,12 +174,12 @@ public class PeopleProviderDelegate {
     }
 
     public void shutdown() {
+        if (mOrchestrator != null) {
+            mOrchestrator.shutdown();
+        }
         if (mChangeObserver != null) {
             mChangeObserver.shutdown();
             mChangeObserver = null;
-        }
-        if (mPrefetchingQueue != null) {
-            mPrefetchingQueue.shutdown();
         }
         if (mCacheDao != null) {
             mCacheDao.close();
@@ -245,16 +237,21 @@ public class PeopleProviderDelegate {
                 return new MatrixCursor(actualProjection);
             }
 
-            targets = targets.stream()
-                    .filter(target -> {
-                        String targetPackage = target.directory().packageName;
-                        boolean visible = canAccess.test(targetPackage);
-                        if (!visible) {
-                            Log.w(TAG, "Filtering out invisible target package: " + targetPackage);
-                        }
-                        return visible;
-                    })
-                    .toList();
+            targets =
+                    targets.stream()
+                            .filter(
+                                    target -> {
+                                        String targetPackage = target.directory().packageName;
+                                        boolean visible = canAccess.test(targetPackage);
+                                        if (!visible) {
+                                            Log.w(
+                                                    TAG,
+                                                    "Filtering out invisible target package: "
+                                                            + targetPackage);
+                                        }
+                                        return visible;
+                                    })
+                            .toList();
 
             if (targets.isEmpty()) {
                 Log.w(TAG, "No visible matching directories or queries");
@@ -299,11 +296,13 @@ public class PeopleProviderDelegate {
             }
 
             if (extras == null || extras.isEmpty()) {
-                if (Log.isLoggable(TAG, Log.DEBUG)) {
-                    Log.d(TAG, "Empty refresh, pushing to prefetch queue for " + callingPackage);
+                boolean accepted =
+                        mOrchestrator.requestPackageSync(
+                                callingPackage, /* isTriggeredByVoipAppRequest= */ true);
+                if (!accepted) {
+                    Log.w(TAG, "Dropping rate-limited refresh request for " + callingPackage);
                 }
-                getPrefetchingQueue().push(directory);
-                return true;
+                return accepted;
             }
             Uri directoryUri =
                     extras.getParcelable(PeopleContract.QUERY_ARG_DEPENDENCY_URI, Uri.class);
@@ -313,9 +312,12 @@ public class PeopleProviderDelegate {
             }
             Uri singleUri =
                     directoryUri.buildUpon().authority(directory.authority).clearQuery().build();
-            mSingleDirectoryQuerier.queryForRefresh(
-                    directory, singleUri, extras, cancellationSignal);
-            mNotificationDependencyManager.notifyDependents(directoryUri, extras);
+            List<QueryParam> params = QueryArgsUtil.unpackQueries(extras);
+            mOrchestrator.requestTargetedSync(
+                    singleUri,
+                    params,
+                    /* isTriggeredByNewCallLog= */ false,
+                    /* isTriggeredByVoipAppRequest= */ true);
             return true;
         } finally {
             Trace.endSection();
@@ -374,8 +376,12 @@ public class PeopleProviderDelegate {
         // 2. Enforce package visibility (if registered and not self)
         else if (!isPackageVisible(callingPackage, targetPackage)) {
             isInvalidTarget = true;
-            Log.w(TAG, "call() failed: target package '" + targetPackage
-                    + "' is not visible to " + callingPackage);
+            Log.w(
+                    TAG,
+                    "call() failed: target package '"
+                            + targetPackage
+                            + "' is not visible to "
+                            + callingPackage);
         }
 
         if (isInvalidTarget) {
@@ -445,8 +451,7 @@ public class PeopleProviderDelegate {
     private void enforceManageContactsPermissions() {
         if (Flags.manageContactsPermissionEnabled()) {
             ManageContactsPermissionHelper.enforceCallingOrSelfManageContactsPermission(mContext);
-        }
-        else {
+        } else {
             mContext.enforceCallingOrSelfPermission(
                     Manifest.permission.READ_CONTACTS,
                     "READ_CONTACTS permission required to access People Provider");
@@ -465,6 +470,7 @@ public class PeopleProviderDelegate {
             default -> null;
         };
     }
+
     private boolean isPackageVisible(
             @NonNull String callingPackage, @NonNull String targetPackage) {
         if (callingPackage.equals(mContext.getPackageName())) {

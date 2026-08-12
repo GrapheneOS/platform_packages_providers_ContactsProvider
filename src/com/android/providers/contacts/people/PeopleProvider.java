@@ -43,8 +43,6 @@ import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.android.providers.contacts.people.prefetch.CallLogsReader;
 import com.android.providers.contacts.people.prefetch.ContactsReader;
-import com.android.providers.contacts.people.prefetch.PeopleDirectoryPrefetcher;
-import com.android.providers.contacts.people.prefetch.PrefetchingQueue;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceFactory;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceJobAdapter;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
@@ -72,8 +70,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 @NeededForTesting
 public class PeopleProvider extends ContentProvider {
     private static final String TAG = "PeopleProvider";
-
-    private static final long DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS = 30000;
 
     private PeopleProviderDelegate mDelegate;
     private PeopleMaintenanceJobAdapter mJobAdapter;
@@ -105,39 +101,6 @@ public class PeopleProvider extends ContentProvider {
         CallLogsReader callLogsReader = new CallLogsReader(context.getContentResolver());
         ContactsReader contactsReader = new ContactsReader(context.getContentResolver());
 
-        PeopleDirectoryPrefetcher prefetcher =
-                new PeopleDirectoryPrefetcher(
-                        context,
-                        singleDirectoryQuerier,
-                        callLogsReader,
-                        contactsReader,
-                        cacheDao);
-
-        PeopleDirectoryQueryDispatcher queryDispatcher =
-                new PeopleDirectoryQueryDispatcher(
-                        mQueryExecutor,
-                        mCancellationTimeoutExecutor,
-                        singleDirectoryQuerier,
-                        notificationDependencyManager);
-
-        Supplier<PrefetchingQueue> prefetchingQueueSupplier =
-                () ->
-                        new PrefetchingQueue(
-                                context,
-                                directory -> {
-                                    if (Log.isLoggable(TAG, Log.DEBUG)) {
-                                        Log.d(
-                                                TAG,
-                                                "Prefetching directory: " + directory.packageName);
-                                    }
-                                    Trace.beginSection("PeopleProvider.prefetchDirectory");
-                                    try {
-                                        prefetcher.prefetchDirectory(directory);
-                                    } finally {
-                                        Trace.endSection();
-                                    }
-                                });
-
         PeopleMaintenanceOrchestrator orchestrator =
                 PeopleMaintenanceFactory.create(
                         context,
@@ -149,6 +112,14 @@ public class PeopleProvider extends ContentProvider {
                         cacheDao,
                         mDirectoryExecutor);
 
+        PeopleDirectoryQueryDispatcher queryDispatcher =
+                new PeopleDirectoryQueryDispatcher(
+                        mQueryExecutor,
+                        mCancellationTimeoutExecutor,
+                        singleDirectoryQuerier,
+                        notificationDependencyManager,
+                        orchestrator);
+
         mJobAdapter = orchestrator.getJobAdapter();
 
         mDelegate =
@@ -158,14 +129,13 @@ public class PeopleProvider extends ContentProvider {
                         singleDirectoryQuerier,
                         notificationDependencyManager,
                         cacheDao,
-                        prefetcher,
                         queryDispatcher,
-                        prefetchingQueueSupplier,
+                        orchestrator,
                         mDirectoryExecutor,
                         () -> DeviceConfig.getLong(
                                 DeviceConfig.NAMESPACE_CONTACTS_PROVIDER,
                                 "discover_directories_debounce_delay_ms",
-                                DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS));
+                                PeopleProviderDefaults.DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS));
 
         return mDelegate.onCreate();
     }
