@@ -21,6 +21,7 @@ import android.net.Uri;
 import android.os.CancellationSignal;
 
 import android.util.Log;
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.core.QueryParam;
 
 import java.util.List;

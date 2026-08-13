@@ -13,14 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License
  */
-package com.android.providers.contacts.people.maintenance;
+package com.android.providers.contacts.people.core;
 
 import android.annotation.NonNull;
 import android.net.Uri;
-import android.os.Bundle;
 
-import com.android.providers.contacts.people.core.QueryArgsUtil;
-import com.android.providers.contacts.people.core.QueryParam;
+import com.android.providers.contacts.people.maintenance.QueryTarget;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
@@ -184,7 +182,7 @@ public class MergedQueryTargets {
      * @param values the values to add
      */
     public void addQueryValues(
-            @NonNull Uri uri, @NonNull String selectionType, @NonNull Collection<String> values) {
+        @NonNull Uri uri, @NonNull String selectionType, @NonNull Collection<String> values) {
         if (uri.getAuthority() == null || values.isEmpty()) return;
         QueryKey key = new QueryKey(uri, selectionType);
         mMergedTargets.computeIfAbsent(key, k -> new HashSet<>()).addAll(values);

@@ -15,21 +15,23 @@
  */
 package com.android.providers.contacts.people.maintenance;
 
+import static com.google.common.truth.Truth.assertThat;
+
 import android.net.Uri;
-import android.os.Bundle;
 import android.provider.PeopleContract;
-import com.android.providers.contacts.people.core.QueryArgsUtil;
-import com.android.providers.contacts.people.core.QueryParam;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
+
+import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.core.QueryParam;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-
-import static com.google.common.truth.Truth.assertThat;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -185,7 +187,7 @@ public class MergedQueryTargetsTest {
         QueryTarget t = chunked.get(0);
         assertThat(t.uri()).isEqualTo(URI_1);
 
-        List<QueryParam> params = QueryArgsUtil.unpackQueries(t.queryArgs());
+        List<QueryParam> params = t.queryParams();
         assertThat(params).hasSize(1);
         assertThat(params.get(0).type()).isEqualTo(TYPE_LOOKUP);
         assertThat(params.get(0).values()).containsExactly("val1", "val2");
@@ -206,7 +208,7 @@ public class MergedQueryTargetsTest {
         int totalValues = 0;
         for (QueryTarget t : chunked) {
             assertThat(t.uri()).isEqualTo(URI_1);
-            List<QueryParam> params = QueryArgsUtil.unpackQueries(t.queryArgs());
+            List<QueryParam> params = t.queryParams();
             assertThat(params).hasSize(1);
             assertThat(params.get(0).type()).isEqualTo(TYPE_LOOKUP);
             assertThat(params.get(0).values().size()).isAtMost(2);
@@ -214,6 +216,7 @@ public class MergedQueryTargetsTest {
         }
         assertThat(totalValues).isEqualTo(5);
     }
+
     @Test
     public void add_multipleParamsSameKey_mergesValues() {
         MergedQueryTargets targets = new MergedQueryTargets();

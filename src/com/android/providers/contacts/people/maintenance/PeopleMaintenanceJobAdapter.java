@@ -23,6 +23,8 @@ import android.app.job.JobWorkItem;
 import android.os.CancellationSignal;
 import android.util.Log;
 
+import com.android.providers.contacts.people.core.MergedQueryTargets;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;

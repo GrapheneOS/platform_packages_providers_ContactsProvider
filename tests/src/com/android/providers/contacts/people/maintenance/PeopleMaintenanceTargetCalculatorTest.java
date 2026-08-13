@@ -35,6 +35,7 @@ import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
 import com.android.providers.contacts.people.PeopleProviderDefaults;
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;

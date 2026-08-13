@@ -27,7 +27,7 @@ import android.util.Log;
 
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-import com.android.providers.contacts.people.maintenance.MergedQueryTargets;
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.people.maintenance.QueryTarget;
 import com.android.providers.contacts.util.NeededForTesting;

@@ -15,6 +15,8 @@
  */
 package com.android.providers.contacts.people.maintenance;
 
+import com.android.providers.contacts.people.core.MergedQueryTargets;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;

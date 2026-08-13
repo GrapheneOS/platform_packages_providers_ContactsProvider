@@ -20,6 +20,7 @@ import android.annotation.Nullable;
 import android.os.CancellationSignal;
 import android.provider.PeopleContract;
 
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
