@@ -37,7 +37,7 @@ public class PeopleMaintenancePolicyTest {
 
     @Before
     public void setUp() {
-        mPolicy = new PeopleMaintenancePolicy();
+        mPolicy = new PeopleMaintenancePolicy(PeopleProviderDefaults.REFRESH_COOLDOWN_MS);
     }
 
     @Test

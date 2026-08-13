@@ -50,7 +50,6 @@ import java.util.stream.Collectors;
 @NeededForTesting
 public class PeopleDirectoryQueryDispatcher {
     private static final String TAG = "PeopleDirQueryDisp";
-    private static final long PER_DIRECTORY_TIMEOUT_MS = 1000L;
 
     private final ThreadPoolExecutor mQueryExecutor;
     private final ScheduledExecutorService mCancellationTimeoutExecutor;

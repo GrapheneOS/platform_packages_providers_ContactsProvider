@@ -49,23 +49,35 @@ public final class PeopleMaintenanceFactory {
             @NonNull CallLogsReader callLogsReader,
             @NonNull ContactsReader contactsReader,
             @NonNull PeopleCacheDao cacheDao,
-            @NonNull ExecutorService directoryExecutor) {
+            @NonNull ExecutorService directoryExecutor,
+            long targetedSyncDebounceDelayMs,
+            long refreshCooldownMs,
+            long cacheTtlMs,
+            int readerChunkSize,
+            int maxBinderTransactionChunkSize) {
 
         PeopleMaintenanceTargetCalculator targetCalculator =
                 new PeopleMaintenanceTargetCalculator(
                         callLogsReader,
                         contactsReader,
                         cacheDao,
-                        directoryManager);
-        PeopleMaintenancePolicy policy = new PeopleMaintenancePolicy();
+                        directoryManager,
+                        readerChunkSize,
+                        cacheTtlMs);
+        PeopleMaintenancePolicy policy = new PeopleMaintenancePolicy(refreshCooldownMs);
         PeopleMaintenanceScheduler maintenanceScheduler =
-                new PeopleMaintenanceScheduler(context, new Handler(Looper.getMainLooper()));
+                new PeopleMaintenanceScheduler(
+                        context,
+                        new Handler(Looper.getMainLooper()),
+                        targetedSyncDebounceDelayMs,
+                        maxBinderTransactionChunkSize);
         PeopleMaintenanceRunner runner =
                 new PeopleMaintenanceRunner(
                         targetCalculator,
                         singleDirectoryQuerier,
                         notificationDependencyManager,
-                        directoryManager);
+                        directoryManager,
+                        maxBinderTransactionChunkSize);
         PeopleMaintenanceJobAdapter jobAdapter =
                 new PeopleMaintenanceJobAdapter(runner, maintenanceScheduler);
         return new PeopleMaintenanceOrchestrator(

@@ -31,7 +31,6 @@ import android.util.Log;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
-import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.QueryParam;
 
@@ -64,20 +63,24 @@ public class PeopleMaintenanceScheduler {
     @GuardedBy("mLock")
     private final MergedQueryTargets mEnqueuedTargets = new MergedQueryTargets();
 
-    PeopleMaintenanceScheduler(@NonNull Context context, @NonNull Handler handler) {
-        mJobScheduler = new PeopleJobScheduler(context);
+    PeopleMaintenanceScheduler(
+            @NonNull Context context,
+            @NonNull Handler handler,
+            long targetedSyncDebounceDelayMs,
+            int maxBinderTransactionChunkSize) {
+        mJobScheduler = new PeopleJobScheduler(context, maxBinderTransactionChunkSize);
         mHandler = handler;
 
         mUnconstrainedDebouncer =
                 new TargetDebouncer(
                         mHandler,
-                        PeopleProviderDefaults.TARGETED_SYNC_DEBOUNCE_DELAY_MS,
+                        targetedSyncDebounceDelayMs,
                         targets -> drainBuffer(targets, /* requireIdleAndCharging= */ false),
                         mLock);
         mIdleDebouncer =
                 new TargetDebouncer(
                         mHandler,
-                        PeopleProviderDefaults.TARGETED_SYNC_DEBOUNCE_DELAY_MS,
+                        targetedSyncDebounceDelayMs,
                         targets -> drainBuffer(targets, /* requireIdleAndCharging= */ true),
                         mLock);
     }
@@ -254,12 +257,14 @@ class PeopleJobScheduler {
 
     private final JobScheduler mJobScheduler;
     private final ComponentName mServiceComponent;
+    private final int mMaxBinderTransactionChunkSize;
 
-    PeopleJobScheduler(@NonNull Context context) {
+    PeopleJobScheduler(@NonNull Context context, int maxBinderTransactionChunkSize) {
         Context appContext = context.getApplicationContext();
         Context ctx = appContext != null ? appContext : context;
         mJobScheduler = ctx.getSystemService(JobScheduler.class);
         mServiceComponent = new ComponentName(ctx, PeopleMaintenanceJobService.class);
+        mMaxBinderTransactionChunkSize = maxBinderTransactionChunkSize;
     }
 
     /** Schedules a global maintenance job. See {@link IDLE_JOB_ID}. */
@@ -315,7 +320,7 @@ class PeopleJobScheduler {
         JobInfo jobInfo = createJobInfo(jobId, requireIdleAndCharging);
         for (QueryTarget qt :
                 targets.getChunkedTargets(
-                        PeopleProviderDefaults.MAX_BINDER_TRANSACTION_CHUNK_SIZE)) {
+                        mMaxBinderTransactionChunkSize)) {
             JobWorkItem workItem = MaintenanceWork.targetWork(qt);
             int result = mJobScheduler.enqueue(jobInfo, workItem);
             if (result == JobScheduler.RESULT_SUCCESS) {

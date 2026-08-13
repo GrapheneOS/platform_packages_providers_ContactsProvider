@@ -17,10 +17,6 @@ package com.android.providers.contacts.people.maintenance;
 
 import android.annotation.NonNull;
 import android.net.Uri;
-import android.provider.PeopleContract;
-
-import com.android.providers.contacts.people.PeopleProviderDefaults;
-
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,9 +28,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class PeopleMaintenancePolicy {
 
-    PeopleMaintenancePolicy() {}
-
+    private final long mRefreshCooldownMs;
     private final Map<String, Long> mRefreshTracker = new ConcurrentHashMap<>();
+
+    public PeopleMaintenancePolicy(long refreshCooldownMs) {
+        mRefreshCooldownMs = refreshCooldownMs;
+    }
 
     /** Execution routes for maintenance tasks. */
     public enum ExecutionRoute {
@@ -68,7 +67,7 @@ public class PeopleMaintenancePolicy {
                     packageName,
                     (key, val) -> {
                         if (val != null
-                                && (now - val) < PeopleProviderDefaults.REFRESH_COOLDOWN_MS) {
+                                && (now - val) < mRefreshCooldownMs) {
                             dropped.set(true);
                             return val;
                         }

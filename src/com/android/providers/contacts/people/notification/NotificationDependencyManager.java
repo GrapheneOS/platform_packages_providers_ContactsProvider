@@ -22,6 +22,7 @@ import android.provider.PeopleContract;
 import android.util.Log;
 import android.util.LruCache;
 
+import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.Collections;
@@ -51,8 +52,6 @@ public class NotificationDependencyManager {
 
     private static final String TAG = "NotificationDepManager";
 
-    static final int MAX_NOTIFICATION_URIS = 500;
-
     private static class NotificationMetadata {
         final Set<NotificationDependency> dependencies;
 
@@ -62,38 +61,44 @@ public class NotificationDependencyManager {
     }
 
     private final ContentResolver mContentResolver;
-    private final LruCache<Uri, NotificationMetadata> mNotificationUriData =
-            new LruCache<Uri, NotificationMetadata>(MAX_NOTIFICATION_URIS) {
-                @Override
-                protected void entryRemoved(
-                        boolean evicted,
-                        Uri key,
-                        NotificationMetadata oldValue,
-                        NotificationMetadata newValue) {
-                    if (oldValue != null) {
-                        mLock.writeLock().lock();
-                        try {
-                            for (NotificationDependency dependency : oldValue.dependencies) {
-                                mDependencyToNotificationUris.computeIfPresent(
-                                        dependency,
-                                        (k, uris) -> {
-                                            uris.remove(key);
-                                            return uris.isEmpty() ? null : uris;
-                                        });
-                            }
-                        } finally {
-                            mLock.writeLock().unlock();
-                        }
-                    }
-                }
-            };
+    private final LruCache<Uri, NotificationMetadata> mNotificationUriData;
     private final HashMap<NotificationDependency, Set<Uri>> mDependencyToNotificationUris =
             new HashMap<>();
     private final ReentrantReadWriteLock mLock = new ReentrantReadWriteLock();
 
     @NeededForTesting
     public NotificationDependencyManager(ContentResolver contentResolver) {
+        this(contentResolver, PeopleProviderDefaults.MAX_NOTIFICATION_URIS);
+    }
+
+    @NeededForTesting
+    public NotificationDependencyManager(ContentResolver contentResolver, int maxCapacity) {
         mContentResolver = contentResolver;
+        mNotificationUriData =
+                new LruCache<Uri, NotificationMetadata>(maxCapacity) {
+                    @Override
+                    protected void entryRemoved(
+                            boolean evicted,
+                            Uri key,
+                            NotificationMetadata oldValue,
+                            NotificationMetadata newValue) {
+                        if (oldValue != null) {
+                            mLock.writeLock().lock();
+                            try {
+                                for (NotificationDependency dependency : oldValue.dependencies) {
+                                    mDependencyToNotificationUris.computeIfPresent(
+                                            dependency,
+                                            (k, uris) -> {
+                                                uris.remove(key);
+                                                return uris.isEmpty() ? null : uris;
+                                            });
+                                }
+                            } finally {
+                                mLock.writeLock().unlock();
+                            }
+                        }
+                    }
+                };
     }
 
     /** Generates a unique notification URI. */

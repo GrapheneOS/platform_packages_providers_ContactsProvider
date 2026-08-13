@@ -20,7 +20,6 @@ import android.annotation.Nullable;
 import android.os.CancellationSignal;
 import android.provider.PeopleContract;
 
-import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
@@ -41,24 +40,28 @@ import java.util.stream.Collectors;
 @NeededForTesting
 public class PeopleMaintenanceTargetCalculator {
     private static final String TAG = "PeopleMaintenanceTarget";
-    private static final int CHUNK_SIZE = PeopleProviderDefaults.CHUNK_SIZE;
-    private static final long CACHE_TTL_MS = PeopleProviderDefaults.CACHE_TTL_MS;
 
     private final CallLogsReader mCallLogReader;
     private final ContactsReader mContactsReader;
     private final PeopleCacheDao mCacheDao;
     private final PeopleDirectoryManager mDirectoryManager;
+    private final int mChunkSize;
+    private final long mCacheTtlMs;
 
     /** Package-private constructor. Instantiated by {@link PeopleMaintenanceFactory}. */
     PeopleMaintenanceTargetCalculator(
             @NonNull CallLogsReader callLogReader,
             @NonNull ContactsReader contactsReader,
             @NonNull PeopleCacheDao cacheDao,
-            @NonNull PeopleDirectoryManager directoryManager) {
+            @NonNull PeopleDirectoryManager directoryManager,
+            int chunkSize,
+            long cacheTtlMs) {
         mCallLogReader = callLogReader;
         mContactsReader = contactsReader;
         mCacheDao = cacheDao;
         mDirectoryManager = directoryManager;
+        mChunkSize = chunkSize;
+        mCacheTtlMs = cacheTtlMs;
     }
 
     /** Calculates missing query targets across all registered directories. */
@@ -93,7 +96,7 @@ public class PeopleMaintenanceTargetCalculator {
                         : null;
 
         mCallLogReader.readLookupKeys(
-                CHUNK_SIZE,
+                mChunkSize,
                 chunk -> {
                     if (signal != null) signal.throwIfCanceled();
                     mergedTargets.addAll(
@@ -107,7 +110,7 @@ public class PeopleMaintenanceTargetCalculator {
                                     chunk));
                 });
         mContactsReader.readPhones(
-                CHUNK_SIZE,
+                mChunkSize,
                 chunk -> {
                     if (signal != null) signal.throwIfCanceled();
                     if (singleDir != null) {
@@ -124,7 +127,7 @@ public class PeopleMaintenanceTargetCalculator {
                     }
                 });
         mContactsReader.readEmails(
-                CHUNK_SIZE,
+                mChunkSize,
                 chunk -> {
                     if (signal != null) signal.throwIfCanceled();
                     if (singleDir != null) {
@@ -200,7 +203,7 @@ public class PeopleMaintenanceTargetCalculator {
 
         Map<String, List<String>> missingQueryValuesByPkg =
                 mCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
-                        packages, queryType, queryValues, CACHE_TTL_MS);
+                        packages, queryType, queryValues, mCacheTtlMs);
         if (missingQueryValuesByPkg.isEmpty()) return;
 
         missingQueryValuesByPkg.forEach(
@@ -227,7 +230,7 @@ public class PeopleMaintenanceTargetCalculator {
 
         List<String> missingQueryValues =
                 mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                        dir.packageName, queryType, queryValues, CACHE_TTL_MS);
+                        dir.packageName, queryType, queryValues, mCacheTtlMs);
         if (missingQueryValues.isEmpty()) return;
 
         targets.addQueryValues(
@@ -245,7 +248,7 @@ public class PeopleMaintenanceTargetCalculator {
 
         List<String> missingQueryValues =
                 mCacheDao.filterUncoveredOrExpiredGroupQueryValues(
-                        dir.packageName, queryType, queryValues, CACHE_TTL_MS);
+                        dir.packageName, queryType, queryValues, mCacheTtlMs);
         if (missingQueryValues.isEmpty()) return;
 
         targets.addQueryValues(

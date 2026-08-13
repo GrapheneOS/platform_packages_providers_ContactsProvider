@@ -34,6 +34,7 @@ import android.provider.PeopleContract.Persons;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
@@ -75,7 +76,9 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         mMockCallLogsReader,
                         mMockContactsReader,
                         mMockCacheDao,
-                        mMockDirectoryManager);
+                        mMockDirectoryManager,
+                        PeopleProviderDefaults.DATABASE_READ_CHUNK_SIZE,
+                        PeopleProviderDefaults.CACHE_TTL_MS);
 
         when(mMockDirectoryManager.getAllDirectoryInfos()).thenReturn(List.of(DIR_1, DIR_2));
         when(mMockDirectoryManager.getDirectoryInfoByPackageName("pkg1")).thenReturn(DIR_1);
