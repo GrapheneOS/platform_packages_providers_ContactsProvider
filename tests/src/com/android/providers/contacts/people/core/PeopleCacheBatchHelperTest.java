@@ -41,27 +41,32 @@ public class PeopleCacheBatchHelperTest {
 
     @Test
     public void testChunkParams_emptyList() {
-        List<List<QueryParam>> result = PeopleCacheBatchHelper.chunkParams(Collections.emptyList(), 500);
+        List<List<QueryParam>> result =
+                PeopleCacheBatchHelper.chunkParams(Collections.emptyList(), 500);
         assertNotNull(result);
         assertEquals(0, result.size());
     }
 
     @Test
     public void testChunkParams_fitsInSingleChunk() {
-        QueryParam p1 = new QueryParam("type1", Arrays.asList("v1", "v2"));
-        QueryParam p2 = new QueryParam("type2", Arrays.asList("v3"));
+        QueryParam p1 = QueryParam.of("type1", "v1", "v2");
+        QueryParam p2 = QueryParam.of("type2", "v3");
 
-        List<List<QueryParam>> chunks = PeopleCacheBatchHelper.chunkParams(Arrays.asList(p1, p2), 5);
+        List<List<QueryParam>> chunks =
+                PeopleCacheBatchHelper.chunkParams(Arrays.asList(p1, p2), 5);
+
         assertEquals(1, chunks.size());
         assertEquals(2, chunks.get(0).size());
     }
 
     @Test
     public void testChunkParams_splitsAcrossChunks() {
-        QueryParam p1 = new QueryParam("type1", Arrays.asList("v1", "v2", "v3"));
-        QueryParam p2 = new QueryParam("type2", Arrays.asList("v4", "v5"));
+        QueryParam p1 = QueryParam.of("type1", "v1", "v2", "v3");
+        QueryParam p2 = QueryParam.of("type2", "v4", "v5");
 
-        List<List<QueryParam>> chunks = PeopleCacheBatchHelper.chunkParams(Arrays.asList(p1, p2), 2);
+        List<List<QueryParam>> chunks =
+                PeopleCacheBatchHelper.chunkParams(Arrays.asList(p1, p2), 2);
+
         // With grouped packing and limit 2:
         // Chunk 1: type1[v1, v2]
         // Chunk 2: type1[v3], type2[v4]
@@ -73,20 +78,17 @@ public class PeopleCacheBatchHelperTest {
     @Test
     public void testChunkParams_mergesDuplicateTypes() {
         List<QueryParam> params = new ArrayList<>();
-        params.add(new QueryParam(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("123")));
-        params.add(new QueryParam(PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL, Arrays.asList("a@b.com")));
-        params.add(new QueryParam(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, Arrays.asList("456")));
+        params.add(QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "123"));
+        params.add(QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL, "a@b.com"));
+        params.add(QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "456"));
 
         List<List<QueryParam>> chunks = PeopleCacheBatchHelper.chunkParams(params, 10);
 
         assertEquals(1, chunks.size());
         List<QueryParam> chunk = chunks.get(0);
-
         assertEquals(2, chunk.size());
-
         boolean foundPhone = false;
         boolean foundEmail = false;
-
         for (QueryParam p : chunk) {
             if (PeopleContract.Persons.Query.SELECTION_TYPE_PHONE.equals(p.type())) {
                 foundPhone = true;

@@ -20,26 +20,24 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import android.content.ContentResolver;
 import android.database.ContentObserver;
 import android.net.Uri;
-import android.os.Bundle;
+import android.provider.PeopleContract;
 import android.test.mock.MockContentResolver;
 import android.test.mock.MockContext;
 
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
-import android.provider.PeopleContract;
-
 import com.android.providers.contacts.people.PeopleProviderDefaults;
+import com.android.providers.contacts.people.core.QueryParam;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 @SmallTest
@@ -89,11 +87,11 @@ public class NotificationDependencyManagerTest {
     public void testNotifyDependents_triggersNotification() {
         Uri notificationUri = mManager.generateNotificationUri();
         Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
-        Bundle dependsOnArgs = createTestBundle("type1", new String[] {"value1"});
+        List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
+        mManager.addDependency(notificationUri, dependsOnUri, params);
 
-        mManager.addDependency(notificationUri, dependsOnUri, dependsOnArgs);
+        mManager.notifyDependents(dependsOnUri, params);
 
-        mManager.notifyDependents(dependsOnUri, dependsOnArgs);
         assertTrue(
                 "Notification URI should have been notified",
                 mResolver.wasNotified(notificationUri));
@@ -103,12 +101,12 @@ public class NotificationDependencyManagerTest {
     public void testNotifyDependents_withDifferentArgs_doesNotTrigger() {
         Uri notificationUri = mManager.generateNotificationUri();
         Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
-        Bundle dependsOnArgs = createTestBundle("type1", new String[] {"value1"});
+        List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
+        mManager.addDependency(notificationUri, dependsOnUri, params);
+        List<QueryParam> differentParams = List.of(new QueryParam("type1", List.of("value2")));
 
-        mManager.addDependency(notificationUri, dependsOnUri, dependsOnArgs);
+        mManager.notifyDependents(dependsOnUri, differentParams);
 
-        Bundle differentArgs = createTestBundle("type1", new String[] {"value2"});
-        mManager.notifyDependents(dependsOnUri, differentArgs);
         assertTrue(
                 "Notification URI should NOT have been notified",
                 !mResolver.wasNotified(notificationUri));
@@ -119,12 +117,11 @@ public class NotificationDependencyManagerTest {
         Uri notificationUri1 = mManager.generateNotificationUri();
         Uri notificationUri2 = mManager.generateNotificationUri();
         Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
-        Bundle dependsOnArgs = createTestBundle("type1", new String[] {"value1"});
+        List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
+        mManager.addDependency(notificationUri1, dependsOnUri, params);
+        mManager.addDependency(notificationUri2, dependsOnUri, params);
 
-        mManager.addDependency(notificationUri1, dependsOnUri, dependsOnArgs);
-        mManager.addDependency(notificationUri2, dependsOnUri, dependsOnArgs);
-
-        mManager.notifyDependents(dependsOnUri, dependsOnArgs);
+        mManager.notifyDependents(dependsOnUri, params);
         assertTrue(
                 "Notification URI 1 should have been notified",
                 mResolver.wasNotified(notificationUri1));
@@ -137,20 +134,19 @@ public class NotificationDependencyManagerTest {
     public void testNotifyDependents_multipleDependencies() {
         Uri notificationUri = mManager.generateNotificationUri();
         Uri uri1 = Uri.parse("content://com.android.people/persons");
-        Bundle args1 = createTestBundle("type1", new String[] {"value1"});
+        List<QueryParam> params1 = List.of(new QueryParam("type1", List.of("value1")));
         Uri uri2 = Uri.parse("content://com.android.people/persons");
-        Bundle args2 = createTestBundle("type2", new String[] {"value2"});
+        List<QueryParam> params2 = List.of(new QueryParam("type2", List.of("value2")));
+        mManager.addDependency(notificationUri, uri1, params1);
+        mManager.addDependency(notificationUri, uri2, params2);
 
-        mManager.addDependency(notificationUri, uri1, args1);
-        mManager.addDependency(notificationUri, uri2, args2);
-
-        mManager.notifyDependents(uri1, args1);
+        mManager.notifyDependents(uri1, params1);
         assertTrue(
                 "Notification URI should have been notified for first dependency",
                 mResolver.wasNotified(notificationUri));
 
         mResolver.clearNotifications();
-        mManager.notifyDependents(uri2, args2);
+        mManager.notifyDependents(uri2, params2);
         assertTrue(
                 "Notification URI should have been notified for second dependency",
                 mResolver.wasNotified(notificationUri));
@@ -160,8 +156,8 @@ public class NotificationDependencyManagerTest {
     public void testLRUEviction() {
         Uri firstUri = mManager.generateNotificationUri();
         Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
-        Bundle dependsOnArgs = createTestBundle("type1", new String[] {"value1"});
-        mManager.addDependency(firstUri, dependsOnUri, dependsOnArgs);
+        List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
+        mManager.addDependency(firstUri, dependsOnUri, params);
 
         // Generate MAX_NOTIFICATION_URIS more URIs to trigger eviction of the firstUri
         for (int i = 0; i < PeopleProviderDefaults.MAX_NOTIFICATION_URIS; i++) {
@@ -169,33 +165,19 @@ public class NotificationDependencyManagerTest {
         }
 
         // The first URI should have been evicted by the LRU cache.
-        mManager.notifyDependents(dependsOnUri, dependsOnArgs);
+        mManager.notifyDependents(dependsOnUri, params);
         assertTrue("Evicted URI should NOT have been notified", !mResolver.wasNotified(firstUri));
     }
 
     @Test
-    public void testNotifyDependents_withNullBundle() {
+    public void testNotifyDependents_withEmptyList() {
         Uri notificationUri = mManager.generateNotificationUri();
         Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
+        mManager.addDependency(notificationUri, dependsOnUri, List.of());
 
-        mManager.addDependency(notificationUri, dependsOnUri, null);
-
-        mManager.notifyDependents(dependsOnUri, null);
+        mManager.notifyDependents(dependsOnUri, List.of());
         assertTrue(
-                "Notification URI should have been notified for null bundle",
+                "Notification URI should have been notified for empty list",
                 mResolver.wasNotified(notificationUri));
-    }
-
-    private Bundle createTestBundle(String type, String[] values) {
-        Bundle query = new Bundle();
-        query.putString(PeopleContract.QUERY_ARG_SELECTION_TYPE, type);
-        query.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, values);
-
-        ArrayList<Bundle> queries = new ArrayList<>();
-        queries.add(query);
-
-        Bundle bundle = new Bundle();
-        bundle.putParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, queries);
-        return bundle;
     }
 }

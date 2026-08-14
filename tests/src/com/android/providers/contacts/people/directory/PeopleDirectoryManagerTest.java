@@ -187,9 +187,9 @@ public class PeopleDirectoryManagerTest {
         PeopleDirectoryInfo info1 = null;
         PeopleDirectoryInfo info3 = null;
         for (PeopleDirectoryInfo info : infos) {
-            if ("com.test.pkg1".equals(info.packageName)) {
+            if ("com.test.pkg1".equals(info.packageName())) {
                 info1 = info;
-            } else if ("com.test.pkg3".equals(info.packageName)) {
+            } else if ("com.test.pkg3".equals(info.packageName())) {
                 info3 = info;
             }
         }
@@ -266,8 +266,8 @@ public class PeopleDirectoryManagerTest {
     private void assertDirectoryInfo(
             String expectedAuth, String expectedPkg, PeopleDirectoryInfo actual) {
         assertNotNull(actual);
-        assertEquals(expectedAuth, actual.authority);
-        assertEquals(expectedPkg, actual.packageName);
+        assertEquals(expectedAuth, actual.authority());
+        assertEquals(expectedPkg, actual.packageName());
     }
 
     /**

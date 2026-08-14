@@ -16,49 +16,26 @@
 package com.android.providers.contacts.people.directory;
 
 import android.annotation.NonNull;
+
 import com.android.providers.contacts.util.NeededForTesting;
+
 import java.util.Objects;
 
-// TODO(b/461859503): Refactor this class to a Java record.
-/** Represents a registered People Directory provider. */
+/**
+ * Represents a registered People Directory provider.
+ *
+ * @param id The SQLite primary key ID.
+ * @param authority The ContentProvider authority.
+ * @param packageName The application package name.
+ */
 @NeededForTesting
-public class PeopleDirectoryInfo {
-    public final long id;
-    @NonNull public final String authority;
-    @NonNull public final String packageName;
+public record PeopleDirectoryInfo(
+        long id,
+        @NonNull String authority,
+        @NonNull String packageName) {
 
-    public PeopleDirectoryInfo(long id, @NonNull String authority, @NonNull String packageName) {
-        this.id = id;
-        this.authority = Objects.requireNonNull(authority);
-        this.packageName = Objects.requireNonNull(packageName);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof PeopleDirectoryInfo)) return false;
-        PeopleDirectoryInfo that = (PeopleDirectoryInfo) o;
-        return id == that.id
-                && Objects.equals(authority, that.authority)
-                && Objects.equals(packageName, that.packageName);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(id, authority, packageName);
-    }
-
-    @Override
-    public String toString() {
-        return "PeopleDirectoryInfo{"
-                + "id="
-                + id
-                + ", authority='"
-                + authority
-                + '\''
-                + ", packageName='"
-                + packageName
-                + '\''
-                + '}';
+    public PeopleDirectoryInfo {
+        Objects.requireNonNull(authority, "authority cannot be null");
+        Objects.requireNonNull(packageName, "packageName cannot be null");
     }
 }
