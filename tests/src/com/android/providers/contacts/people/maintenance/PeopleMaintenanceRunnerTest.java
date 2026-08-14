@@ -15,6 +15,8 @@
  */
 package com.android.providers.contacts.people.maintenance;
 
+import com.android.providers.contacts.people.core.MergedQueryTargets;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -31,6 +33,7 @@ import android.os.CancellationSignal;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
@@ -66,7 +69,8 @@ public class PeopleMaintenanceRunnerTest {
                         mTargetCalculator,
                         mQuerier,
                         mMockNotificationDependencyManager,
-                        mDirectoryManager);
+                        mDirectoryManager,
+                        PeopleProviderDefaults.MAX_BINDER_TRANSACTION_CHUNK_SIZE);
         mCancellationSignal = new CancellationSignal();
     }
 

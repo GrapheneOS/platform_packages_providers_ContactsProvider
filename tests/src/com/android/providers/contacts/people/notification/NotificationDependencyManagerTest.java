@@ -32,6 +32,8 @@ import androidx.test.runner.AndroidJUnit4;
 
 import android.provider.PeopleContract;
 
+import com.android.providers.contacts.people.PeopleProviderDefaults;
+
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -162,7 +164,7 @@ public class NotificationDependencyManagerTest {
         mManager.addDependency(firstUri, dependsOnUri, dependsOnArgs);
 
         // Generate MAX_NOTIFICATION_URIS more URIs to trigger eviction of the firstUri
-        for (int i = 0; i < NotificationDependencyManager.MAX_NOTIFICATION_URIS; i++) {
+        for (int i = 0; i < PeopleProviderDefaults.MAX_NOTIFICATION_URIS; i++) {
             mManager.generateNotificationUri();
         }
 

@@ -27,7 +27,7 @@ import android.util.Log;
 
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-import com.android.providers.contacts.people.maintenance.MergedQueryTargets;
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.people.maintenance.QueryTarget;
 import com.android.providers.contacts.util.NeededForTesting;
@@ -50,7 +50,6 @@ import java.util.stream.Collectors;
 @NeededForTesting
 public class PeopleDirectoryQueryDispatcher {
     private static final String TAG = "PeopleDirQueryDisp";
-    private static final long PER_DIRECTORY_TIMEOUT_MS = 1000L;
 
     private final ThreadPoolExecutor mQueryExecutor;
     private final ScheduledExecutorService mCancellationTimeoutExecutor;

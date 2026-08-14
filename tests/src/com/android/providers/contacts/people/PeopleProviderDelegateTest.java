@@ -189,7 +189,8 @@ public class PeopleProviderDelegateTest {
                         mQueryDispatcher,
                         mOrchestrator,
                         mDirectoryExecutor,
-                        () -> mDebounceDelayMs);
+                        () -> mDebounceDelayMs,
+                        () -> 0L);
         mDelegate.onCreate();
     }
 

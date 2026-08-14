@@ -36,6 +36,8 @@ import android.util.Log;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import com.android.providers.contacts.people.PeopleProviderDefaults;
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
@@ -82,7 +84,12 @@ public class PeopleMaintenanceSchedulerTest {
         when(mMockJobSchedulerService.schedule(any())).thenReturn(JobScheduler.RESULT_SUCCESS);
 
         mTestHandler = new TestHandler();
-        mScheduler = new PeopleMaintenanceScheduler(mMockContext, mTestHandler);
+        mScheduler =
+                new PeopleMaintenanceScheduler(
+                        mMockContext,
+                        mTestHandler,
+                        PeopleProviderDefaults.TARGETED_SYNC_DEBOUNCE_DELAY_MS,
+                        PeopleProviderDefaults.MAX_BINDER_TRANSACTION_CHUNK_SIZE);
     }
 
     private List<QueryParam> createQueryParams(String type, String... values) {

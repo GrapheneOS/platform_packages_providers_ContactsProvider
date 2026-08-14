@@ -74,6 +74,7 @@ public class PeopleProviderDelegate {
     private final ScheduledExecutorService mDirectoryExecutor;
     private final Object mDiscoverDirectoriesLock = new Object();
     private final Supplier<Long> mDiscoverDirectoriesDebounceDelayMsSupplier;
+    private final Supplier<Long> mContentChangesDebounceMsSupplier;
     private Future<?> mDiscoverDirectoriesFuture;
 
     private BroadcastReceiver mPackageChangeReceiver;
@@ -92,7 +93,8 @@ public class PeopleProviderDelegate {
             @NonNull PeopleDirectoryQueryDispatcher queryDispatcher,
             @NonNull PeopleMaintenanceOrchestrator orchestrator,
             @NonNull ScheduledExecutorService directoryExecutor,
-            @NonNull Supplier<Long> discoverDirectoriesDebounceDelayMsSupplier) {
+            @NonNull Supplier<Long> discoverDirectoriesDebounceDelayMsSupplier,
+            @NonNull Supplier<Long> contentChangesDebounceMsSupplier) {
         mContext = context;
         mDirectoryManager = directoryManager;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
@@ -102,6 +104,7 @@ public class PeopleProviderDelegate {
         mOrchestrator = orchestrator;
         mDirectoryExecutor = directoryExecutor;
         mDiscoverDirectoriesDebounceDelayMsSupplier = discoverDirectoriesDebounceDelayMsSupplier;
+        mContentChangesDebounceMsSupplier = contentChangesDebounceMsSupplier;
     }
 
     public boolean onCreate() {
@@ -115,7 +118,7 @@ public class PeopleProviderDelegate {
                 new PeopleChangeObserver(
                         mContext,
                         mOrchestrator,
-                        PeopleProviderDefaults.getContentChangesDebounceMs());
+                        mContentChangesDebounceMsSupplier.get());
         mChangeObserver.startObserving();
         return true;
     }

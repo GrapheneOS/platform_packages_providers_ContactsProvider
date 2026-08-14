@@ -18,13 +18,13 @@ package com.android.providers.contacts.people.maintenance;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.os.CancellationSignal;
+import android.util.Log;
 
-import com.android.providers.contacts.people.PeopleProviderDefaults;
+import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-import android.util.Log;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -36,16 +36,19 @@ public class PeopleMaintenanceRunner {
     private final SinglePeopleDirectoryQuerier mQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleDirectoryManager mDirectoryManager;
+    private final int mMaxBinderTransactionChunkSize;
 
     PeopleMaintenanceRunner(
             @NonNull PeopleMaintenanceTargetCalculator targetCalculator,
             @NonNull SinglePeopleDirectoryQuerier querier,
             @NonNull NotificationDependencyManager notificationDependencyManager,
-            @NonNull PeopleDirectoryManager directoryManager) {
+            @NonNull PeopleDirectoryManager directoryManager,
+            int maxBinderTransactionChunkSize) {
         mTargetCalculator = targetCalculator;
         mQuerier = querier;
         mNotificationDependencyManager = notificationDependencyManager;
         mDirectoryManager = directoryManager;
+        mMaxBinderTransactionChunkSize = maxBinderTransactionChunkSize;
     }
 
     /** Executes maintenance for all directories on the calling thread. */
@@ -68,7 +71,7 @@ public class PeopleMaintenanceRunner {
         Map<String, PeopleDirectoryInfo> resolvedDirs = new HashMap<>();
         for (QueryTarget qt :
                 targets.getChunkedTargets(
-                        PeopleProviderDefaults.MAX_BINDER_TRANSACTION_CHUNK_SIZE)) {
+                        mMaxBinderTransactionChunkSize)) {
             if (signal != null && signal.isCanceled()) {
                 Log.i(TAG, "Targeted sync execution canceled by signal.");
                 break;

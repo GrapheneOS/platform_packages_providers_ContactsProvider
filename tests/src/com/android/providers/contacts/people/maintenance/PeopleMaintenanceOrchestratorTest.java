@@ -26,11 +26,15 @@ import android.net.Uri;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import com.android.providers.contacts.people.core.MergedQueryTargets;
+
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+
+import com.android.providers.contacts.people.PeopleProviderDefaults;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -51,7 +55,7 @@ public class PeopleMaintenanceOrchestratorTest {
     @Before
     public void setUp() {
         MockitoAnnotations.initMocks(this);
-        mPolicy = new PeopleMaintenancePolicy();
+        mPolicy = new PeopleMaintenancePolicy(PeopleProviderDefaults.REFRESH_COOLDOWN_MS);
         mOrchestrator =
                 new PeopleMaintenanceOrchestrator(
                         mPolicy,

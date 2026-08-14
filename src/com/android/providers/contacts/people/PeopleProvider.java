@@ -86,7 +86,12 @@ public class PeopleProvider extends ContentProvider {
 
         // Create executors
         mQueryExecutor =
-                new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+                new ThreadPoolExecutor(
+                        PeopleProviderDefaults.QUERY_EXECUTOR_POOL_SIZE,
+                        PeopleProviderDefaults.QUERY_EXECUTOR_POOL_SIZE,
+                        PeopleProviderDefaults.QUERY_EXECUTOR_KEEP_ALIVE_SECONDS,
+                        TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>());
         mQueryExecutor.allowCoreThreadTimeOut(true);
         mCancellationTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
         mDirectoryExecutor = Executors.newSingleThreadScheduledExecutor();
@@ -97,7 +102,9 @@ public class PeopleProvider extends ContentProvider {
         SinglePeopleDirectoryQuerier singleDirectoryQuerier =
                 new SinglePeopleDirectoryQuerier(context, cacheDao);
         NotificationDependencyManager notificationDependencyManager =
-                new NotificationDependencyManager(context.getContentResolver());
+                new NotificationDependencyManager(
+                        context.getContentResolver(),
+                        PeopleProviderDefaults.MAX_NOTIFICATION_URIS);
         CallLogsReader callLogsReader = new CallLogsReader(context.getContentResolver());
         ContactsReader contactsReader = new ContactsReader(context.getContentResolver());
 
@@ -110,7 +117,12 @@ public class PeopleProvider extends ContentProvider {
                         callLogsReader,
                         contactsReader,
                         cacheDao,
-                        mDirectoryExecutor);
+                        mDirectoryExecutor,
+                        PeopleProviderDefaults.TARGETED_SYNC_DEBOUNCE_DELAY_MS,
+                        PeopleProviderDefaults.REFRESH_COOLDOWN_MS,
+                        PeopleProviderDefaults.CACHE_TTL_MS,
+                        PeopleProviderDefaults.DATABASE_READ_CHUNK_SIZE,
+                        PeopleProviderDefaults.MAX_BINDER_TRANSACTION_CHUNK_SIZE);
 
         PeopleDirectoryQueryDispatcher queryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
@@ -132,10 +144,8 @@ public class PeopleProvider extends ContentProvider {
                         queryDispatcher,
                         orchestrator,
                         mDirectoryExecutor,
-                        () -> DeviceConfig.getLong(
-                                DeviceConfig.NAMESPACE_CONTACTS_PROVIDER,
-                                "discover_directories_debounce_delay_ms",
-                                PeopleProviderDefaults.DISCOVER_DIRECTORIES_DEBOUNCE_DELAY_MS));
+                        PeopleProviderDefaults::getDiscoverDirectoriesDebounceDelayMs,
+                        PeopleProviderDefaults::getContentChangesDebounceMs);
 
         return mDelegate.onCreate();
     }

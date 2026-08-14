@@ -33,6 +33,8 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import java.util.List;
 
+import com.android.providers.contacts.people.core.MergedQueryTargets;
+
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
