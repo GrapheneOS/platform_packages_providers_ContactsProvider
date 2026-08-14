@@ -90,6 +90,55 @@ public class MergedDirectoryQueriesTest {
     }
 
     @Test
+    public void add_withParams_addsQueryWithValues() {
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
+        targets.add(PKG_1, URI_PERSON, TYPE_LOOKUP, List.of("val1", "val2"));
+
+        DirectoryQuery expected = createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1", "val2");
+        assertThat(targets.contains(expected)).isTrue();
+    }
+
+    @Test
+    public void add_multipleParamsSameKey_mergesValues() {
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
+        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"));
+        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val2"));
+
+        assertThat(targets.size()).isEqualTo(1);
+        DirectoryQuery expected = createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1", "val2");
+        assertThat(targets.contains(expected)).isTrue();
+    }
+
+    @Test
+    public void add_multipleParamsDifferentKeys_storesSeparately() {
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
+        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"));
+        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_PHONE, "val2"));
+        targets.add(createQuery(PKG_2, URI_PERSON, TYPE_LOOKUP, "val3"));
+
+        // 2 DirectoryTargets: (PKG_1, URI_PERSON) and (PKG_2, URI_PERSON)
+        assertThat(targets.size()).isEqualTo(2);
+        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"))).isTrue();
+        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_PHONE, "val2"))).isTrue();
+        assertThat(targets.contains(createQuery(PKG_2, URI_PERSON, TYPE_LOOKUP, "val3"))).isTrue();
+    }
+
+    @Test
+    public void add_queryWithMultipleParams_mergesAll() {
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
+
+        QueryParam param1 = QueryParam.of(TYPE_LOOKUP, "val1");
+        QueryParam param2 = QueryParam.of(TYPE_PHONE, "val2");
+        DirectoryQuery query = DirectoryQuery.of(PKG_1, URI_PERSON, List.of(param1, param2));
+
+        targets.add(query);
+
+        assertThat(targets.size()).isEqualTo(1);
+        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"))).isTrue();
+        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_PHONE, "val2"))).isTrue();
+    }
+
+    @Test
     public void addAll_withCollection_addsAllQueries() {
         MergedDirectoryQueries targets = new MergedDirectoryQueries();
         DirectoryQuery query1 = createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1");
@@ -165,15 +214,6 @@ public class MergedDirectoryQueriesTest {
     }
 
     @Test
-    public void add_withParams_addsQueryWithValues() {
-        MergedDirectoryQueries targets = new MergedDirectoryQueries();
-        targets.add(PKG_1, URI_PERSON, TYPE_LOOKUP, List.of("val1", "val2"));
-
-        DirectoryQuery expected = createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1", "val2");
-        assertThat(targets.contains(expected)).isTrue();
-    }
-
-    @Test
     public void getChunkedQueries_noChunkingNeeded() {
         MergedDirectoryQueries targets = new MergedDirectoryQueries();
         targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1", "val2"));
@@ -213,46 +253,6 @@ public class MergedDirectoryQueriesTest {
             totalValues += params.get(0).values().size();
         }
         assertThat(totalValues).isEqualTo(5);
-    }
-
-    @Test
-    public void add_multipleParamsSameKey_mergesValues() {
-        MergedDirectoryQueries targets = new MergedDirectoryQueries();
-        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"));
-        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val2"));
-
-        assertThat(targets.size()).isEqualTo(1);
-        DirectoryQuery expected = createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1", "val2");
-        assertThat(targets.contains(expected)).isTrue();
-    }
-
-    @Test
-    public void add_multipleParamsDifferentKeys_storesSeparately() {
-        MergedDirectoryQueries targets = new MergedDirectoryQueries();
-        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"));
-        targets.add(createQuery(PKG_1, URI_PERSON, TYPE_PHONE, "val2"));
-        targets.add(createQuery(PKG_2, URI_PERSON, TYPE_LOOKUP, "val3"));
-
-        // 2 DirectoryTargets: (PKG_1, URI_PERSON) and (PKG_2, URI_PERSON)
-        assertThat(targets.size()).isEqualTo(2);
-        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"))).isTrue();
-        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_PHONE, "val2"))).isTrue();
-        assertThat(targets.contains(createQuery(PKG_2, URI_PERSON, TYPE_LOOKUP, "val3"))).isTrue();
-    }
-
-    @Test
-    public void add_queryWithMultipleParams_mergesAll() {
-        MergedDirectoryQueries targets = new MergedDirectoryQueries();
-
-        QueryParam param1 = QueryParam.of(TYPE_LOOKUP, "val1");
-        QueryParam param2 = QueryParam.of(TYPE_PHONE, "val2");
-        DirectoryQuery query = DirectoryQuery.of(PKG_1, URI_PERSON, List.of(param1, param2));
-
-        targets.add(query);
-
-        assertThat(targets.size()).isEqualTo(1);
-        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_LOOKUP, "val1"))).isTrue();
-        assertThat(targets.contains(createQuery(PKG_1, URI_PERSON, TYPE_PHONE, "val2"))).isTrue();
     }
 
     @Test

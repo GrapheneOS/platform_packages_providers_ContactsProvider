@@ -29,13 +29,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/**
- * Aggregates, deduplicates, and chunks query criteria keyed by {@link DirectoryTarget}.
- */
+/** Aggregates, deduplicates, and chunks query criteria keyed by {@link DirectoryTarget}. */
 @NeededForTesting
 public class MergedDirectoryQueries {
 
-    // Target (packageName + uriType) -> selectionType -> unique search values
+    // Target -> selectionType -> unique search values
     private final Map<DirectoryTarget, Map<String, Set<String>>> mQueries = new HashMap<>();
 
     public MergedDirectoryQueries() {}
@@ -194,12 +192,10 @@ public class MergedDirectoryQueries {
                             values.subList(i, Math.min(i + maxValuesPerChunk, values.size()));
                     chunkedQueries.add(
                             new DirectoryQuery(
-                                    target,
-                                    List.of(new QueryParam(type, Set.copyOf(slice)))));
+                                    target, List.of(new QueryParam(type, Set.copyOf(slice)))));
                 }
             }
         }
         return chunkedQueries;
     }
 }
-

@@ -117,11 +117,11 @@ public class SinglePeopleDirectoryQuerier {
 
     private static void validateQueryParams(
             @NonNull PeopleProviderUriType uriType, @NonNull List<QueryParam> queryParams) {
-        for (QueryParam q : queryParams) {
+        for (QueryParam param : queryParams) {
             boolean valid =
                     switch (uriType) {
                         case PERSON ->
-                                switch (q.type()) {
+                                switch (param.type()) {
                                     case PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                                             PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
                                             PeopleContract.Persons.Query
@@ -132,11 +132,11 @@ public class SinglePeopleDirectoryQuerier {
                                 };
                         case GROUP ->
                                 PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(
-                                        q.type());
+                                        param.type());
                         default -> false;
                     };
             if (!valid) {
-                throw new IllegalArgumentException("Invalid selection type: " + q.type());
+                throw new IllegalArgumentException("Invalid selection type: " + param.type());
             }
         }
     }

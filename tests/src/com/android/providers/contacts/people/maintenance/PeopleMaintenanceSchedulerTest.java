@@ -189,7 +189,6 @@ public class PeopleMaintenanceSchedulerTest {
         List<QueryParam> params1 = createQueryParams("lookup", "key1");
         DirectoryQuery query1 = DirectoryQuery.of("pkg1", PeopleProviderUriType.PERSON, params1);
         MergedDirectoryQueries targets1 = mergedQueriesOf(query1);
-
         List<QueryParam> params2 = createQueryParams("lookup", "key2");
         DirectoryQuery query2 = DirectoryQuery.of("pkg2", PeopleProviderUriType.PERSON, params2);
         MergedDirectoryQueries targets2 = mergedQueriesOf(query2);
