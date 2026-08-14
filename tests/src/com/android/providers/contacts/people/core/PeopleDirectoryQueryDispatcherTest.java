@@ -15,15 +15,22 @@
  */
 package com.android.providers.contacts.people.core;
 
-import android.database.Cursor;
-import android.database.MatrixCursor;
-import android.net.Uri;
-import android.provider.PeopleContract;
-import android.os.Bundle;
-import android.os.CancellationSignal;
-import android.util.Pair;
+import static com.google.common.truth.Truth.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.PeopleContract;
+
+import androidx.test.filters.SmallTest;
+import androidx.test.runner.AndroidJUnit4;
+
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.google.common.util.concurrent.MoreExecutors;
@@ -34,13 +41,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
-import org.mockito.ArgumentCaptor;
-
-import androidx.test.filters.SmallTest;
-import androidx.test.runner.AndroidJUnit4;
 
 import java.util.ArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -48,20 +50,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import static com.google.common.truth.Truth.assertThat;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.nullable;
-import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.never;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -96,6 +84,8 @@ public class PeopleDirectoryQueryDispatcherTest {
 
         when(mMockNotificationManager.generateNotificationUri())
                 .thenReturn(Uri.parse("content://notification_uri"));
+        when(mMockQuerier.resolveAuthority("pkg1")).thenReturn("auth1");
+        when(mMockQuerier.resolveAuthority("pkg2")).thenReturn("auth2");
     }
 
     @After
@@ -114,39 +104,39 @@ public class PeopleDirectoryQueryDispatcherTest {
     @Test
     public void testDispatchQueries_allCacheHits_returnsMergedCursorWithoutBackfill()
             throws Exception {
-        PeopleDirectoryInfo dir1 = new PeopleDirectoryInfo(1L, "auth1", "pkg1");
-        PeopleDirectoryInfo dir2 = new PeopleDirectoryInfo(2L, "auth2", "pkg2");
+        QueryParam param1 = QueryParam.of("phone", "12345");
+        QueryParam param2 = QueryParam.of("phone", "67890");
 
-        Bundle args1 = new Bundle();
-        args1.putString("key", "v1");
-        Bundle args2 = new Bundle();
-        args2.putString("key", "v2");
+        DirectoryQuery query1 =
+                DirectoryQuery.of("pkg1", PeopleProviderUriType.PERSON, List.of(param1));
+        DirectoryQuery query2 =
+                DirectoryQuery.of("pkg2", PeopleProviderUriType.PERSON, List.of(param2));
 
-        List<QueryArgsUtil.DirectoryQueryTarget> targets = new ArrayList<>();
-        targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir1, args1));
-        targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir2, args2));
+        List<DirectoryQuery> queries = List.of(query1, query2);
 
         List<PeopleModels.Person> p1 = new ArrayList<>();
-        p1.add(new PeopleModels.Person("k1", null, "User1", 0, false, null, null, "pkg1", "auth1"));
+        p1.add(new PeopleModels.Person(
+                "k1", null, "User1", 0, false, "12345", "phone", "pkg1", "auth1"));
         List<PeopleModels.Person> p2 = new ArrayList<>();
-        p2.add(new PeopleModels.Person("k2", null, "User2", 0, false, null, null, "pkg2", "auth2"));
+        p2.add(new PeopleModels.Person(
+                "k2", null, "User2", 0, false, "67890", "phone", "pkg2", "auth2"));
 
-        when(mMockQuerier.queryCachedOnly(eq(dir1), any(Uri.class), eq(args1)))
+        when(mMockQuerier.queryCachedOnly(eq(query1)))
                 .thenReturn(new PeopleModels.PersonQueryResult(p1));
-        when(mMockQuerier.queryCachedOnly(eq(dir2), any(Uri.class), eq(args2)))
+        when(mMockQuerier.queryCachedOnly(eq(query2)))
                 .thenReturn(new PeopleModels.PersonQueryResult(p2));
 
         Cursor result =
                 mDispatcher.dispatchQueries(
-                        targets, Uri.parse("content://people/persons"), null, null);
+                        queries, Uri.parse("content://people/persons"), null, null);
 
         assertThat(result).isNotNull();
         assertThat(result.getCount()).isEqualTo(2);
         verify(mMockNotificationManager, times(2))
-                .addDependency(any(Uri.class), any(Uri.class), any(Bundle.class));
+                .addDependency(any(Uri.class), any(Uri.class), any());
 
         // Verify zero remote IPC calls occurred
-        verify(mMockQuerier, never()).queryForRefresh(any(), any(), any(), any());
+        verify(mMockQuerier, never()).queryForRefresh(any(), any());
         result.close();
     }
 
@@ -160,28 +150,22 @@ public class PeopleDirectoryQueryDispatcherTest {
 
     @Test
     public void testDispatchQueries_allCacheMisses_returnsEmptyCursorAndTriggersTargetedSync() {
-        PeopleDirectoryInfo dir1 = new PeopleDirectoryInfo(1L, "auth1", "pkg1");
-        PeopleDirectoryInfo dir2 = new PeopleDirectoryInfo(2L, "auth2", "pkg2");
+        QueryParam param1 = QueryParam.of("phone", "12345");
+        QueryParam param2 = QueryParam.of("phone", "67890");
 
-        Bundle args1 =
-                new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery("pkg1", List.of("12345"))
-                        .build();
-        Bundle args2 =
-                new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery("pkg2", List.of("67890"))
-                        .build();
+        DirectoryQuery query1 =
+                DirectoryQuery.of("pkg1", PeopleProviderUriType.PERSON, List.of(param1));
+        DirectoryQuery query2 =
+                DirectoryQuery.of("pkg2", PeopleProviderUriType.PERSON, List.of(param2));
 
-        List<QueryArgsUtil.DirectoryQueryTarget> targets = new ArrayList<>();
-        targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir1, args1));
-        targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir2, args2));
+        List<DirectoryQuery> queries = List.of(query1, query2);
 
         // Setup cache misses
-        when(mMockQuerier.queryCachedOnly(any(), any(), any())).thenReturn(null);
+        when(mMockQuerier.queryCachedOnly(any())).thenReturn(null);
 
         Cursor result =
                 mDispatcher.dispatchQueries(
-                        targets, Uri.parse("content://people/persons"), null, null);
+                        queries, Uri.parse("content://people/persons"), null, null);
 
         assertThat(result).isNotNull();
         assertThat(result.getCount()).isEqualTo(0); // Instant empty cursor return
@@ -193,43 +177,37 @@ public class PeopleDirectoryQueryDispatcherTest {
         result.close();
 
         // Verify targeted sync request was dispatched to maintenance orchestrator for miss targets
-        verify(mMockOrchestrator, times(2))
+        verify(mMockOrchestrator, times(1))
                 .requestTargetedSync(
-                        any(Uri.class),
-                        any(),
+                        any(MergedDirectoryQueries.class),
                         /* isTriggeredByNewCallLog= */ eq(false),
                         /* isTriggeredByVoipAppRequest= */ eq(false));
     }
 
     @Test
     public void testDispatchQueries_partialCacheMiss_returnsCachedCursorAndTriggersTargetedSync() {
-        PeopleDirectoryInfo dir1 = new PeopleDirectoryInfo(1L, "auth1", "pkg1");
-        PeopleDirectoryInfo dir2 = new PeopleDirectoryInfo(2L, "auth2", "pkg2");
+        QueryParam param1 = QueryParam.of("phone", "12345");
+        QueryParam param2 = QueryParam.of("phone", "67890");
 
-        Bundle args1 =
-                new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery("pkg1", List.of("12345"))
-                        .build();
-        Bundle args2 =
-                new PeopleContract.Persons.Query.Builder()
-                        .addPhoneQuery("pkg2", List.of("67890"))
-                        .build();
+        DirectoryQuery query1 =
+                DirectoryQuery.of("pkg1", PeopleProviderUriType.PERSON, List.of(param1));
+        DirectoryQuery query2 =
+                DirectoryQuery.of("pkg2", PeopleProviderUriType.PERSON, List.of(param2));
 
-        List<QueryArgsUtil.DirectoryQueryTarget> targets = new ArrayList<>();
-        targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir1, args1));
-        targets.add(new QueryArgsUtil.DirectoryQueryTarget(dir2, args2));
+        List<DirectoryQuery> queries = List.of(query1, query2);
 
         List<PeopleModels.Person> p1 = new ArrayList<>();
-        p1.add(new PeopleModels.Person("k1", null, "User1", 0, false, null, null, "pkg1", "auth1"));
+        p1.add(new PeopleModels.Person(
+                "k1", null, "User1", 0, false, "12345", "phone", "pkg1", "auth1"));
 
         // dir1 is cache hit, dir2 is cache miss
-        when(mMockQuerier.queryCachedOnly(eq(dir1), any(), any()))
+        when(mMockQuerier.queryCachedOnly(eq(query1)))
                 .thenReturn(new PeopleModels.PersonQueryResult(p1));
-        when(mMockQuerier.queryCachedOnly(eq(dir2), any(), any())).thenReturn(null);
+        when(mMockQuerier.queryCachedOnly(eq(query2))).thenReturn(null);
 
         Cursor result =
                 mDispatcher.dispatchQueries(
-                        targets, Uri.parse("content://people/persons"), null, null);
+                        queries, Uri.parse("content://people/persons"), null, null);
 
         assertThat(result).isNotNull();
         assertThat(result.getCount()).isEqualTo(1); // Returns dir1 cached data instantly
@@ -238,8 +216,7 @@ public class PeopleDirectoryQueryDispatcherTest {
         // Verify targeted sync request was dispatched to maintenance orchestrator for dir2
         verify(mMockOrchestrator)
                 .requestTargetedSync(
-                        any(Uri.class),
-                        any(),
+                        any(MergedDirectoryQueries.class),
                         /* isTriggeredByNewCallLog= */ eq(false),
                         /* isTriggeredByVoipAppRequest= */ eq(false));
     }

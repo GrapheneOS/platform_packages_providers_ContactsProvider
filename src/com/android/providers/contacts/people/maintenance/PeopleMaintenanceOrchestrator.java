@@ -17,14 +17,12 @@ package com.android.providers.contacts.people.maintenance;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
-import android.net.Uri;
 import android.os.CancellationSignal;
-
 import android.util.Log;
-import com.android.providers.contacts.people.core.MergedQueryTargets;
-import com.android.providers.contacts.people.core.QueryParam;
 
-import java.util.List;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -80,7 +78,6 @@ public class PeopleMaintenanceOrchestrator {
     public void requestGlobalSync() {
         if (mPolicy.evaluateGlobalSync()
                 != PeopleMaintenancePolicy.ExecutionRoute.SCHEDULE_IDLE_CHARGING) {
-            // This should never happen; adding a log just in case.
             Log.e(
                     TAG,
                     "Global sync request without constraints not supported by design, dropping.");
@@ -110,16 +107,15 @@ public class PeopleMaintenanceOrchestrator {
     }
 
     /**
-     * Requests a targeted sync for a specific URI and query parameters. Evaluated against the
-     * maintenance policy and executed immediately or scheduled.
+     * Requests a targeted sync for a specific DirectoryQuery. Evaluated against the maintenance
+     * policy and executed immediately or scheduled.
      */
     public void requestTargetedSync(
-            @NonNull Uri uri,
-            @NonNull List<QueryParam> params,
+            @NonNull DirectoryQuery query,
             boolean isTriggeredByNewCallLog,
             boolean isTriggeredByVoipAppRequest) {
-        MergedQueryTargets queryTargets = new MergedQueryTargets();
-        queryTargets.add(new QueryTarget(uri, params));
+        MergedDirectoryQueries queryTargets = new MergedDirectoryQueries();
+        queryTargets.add(query);
         requestTargetedSync(queryTargets, isTriggeredByNewCallLog, isTriggeredByVoipAppRequest);
     }
 
@@ -128,24 +124,20 @@ public class PeopleMaintenanceOrchestrator {
      * executed immediately or scheduled.
      */
     public void requestSyncForCallLogChanges() {
-        MergedQueryTargets missingItems =
+        MergedDirectoryQueries missingItems =
                 mTargetCalculator.calculateMissingForRecentItems((CancellationSignal) null);
         if (missingItems.isEmpty()) {
             return;
         }
-        // If there is only 1 target, it will execute immediately to prefetch
-        // for the active user.
-        // If there are multiple targets, they will be scheduled to run during
-        // idle/charging (Job 204).
         requestTargetedSync(
                 missingItems,
                 /* isTriggeredByNewCallLog= */ true,
                 /* isTriggeredByVoipAppRequest= */ false);
     }
 
-    /** Internal method to route a batch of merged query targets. */
-    void requestTargetedSync(
-            @NonNull MergedQueryTargets queryTargets,
+    /** Public method to route a batch of merged directory queries. */
+    public void requestTargetedSync(
+            @NonNull MergedDirectoryQueries queryTargets,
             boolean isTriggeredByNewCallLog,
             boolean isTriggeredByVoipAppRequest) {
 

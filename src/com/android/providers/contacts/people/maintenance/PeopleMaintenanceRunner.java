@@ -20,14 +20,11 @@ import android.annotation.Nullable;
 import android.os.CancellationSignal;
 import android.util.Log;
 
-import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-
-import java.util.HashMap;
-import java.util.Map;
 
 /** Executes the actual maintenance tasks on the calling thread. */
 public class PeopleMaintenanceRunner {
@@ -53,46 +50,35 @@ public class PeopleMaintenanceRunner {
 
     /** Executes maintenance for all directories on the calling thread. */
     public void executeIdleMaintenance(@Nullable CancellationSignal signal) {
-        MergedQueryTargets targets = mTargetCalculator.calculateMissingForAll(signal);
+        MergedDirectoryQueries targets = mTargetCalculator.calculateMissingForAll(signal);
         executeTargetedSync(targets, signal);
     }
 
     /** Executes maintenance for a specific package on the calling thread. */
     public void executePackageMaintenance(
             @NonNull String packageName, @Nullable CancellationSignal signal) {
-        MergedQueryTargets targets =
+        MergedDirectoryQueries targets =
                 mTargetCalculator.calculateMissingForDirectory(packageName, signal);
         executeTargetedSync(targets, signal);
     }
 
     /** Executes targeted sync for specific targets on the calling thread. */
     public void executeTargetedSync(
-            @NonNull MergedQueryTargets targets, @Nullable CancellationSignal signal) {
-        Map<String, PeopleDirectoryInfo> resolvedDirs = new HashMap<>();
-        for (QueryTarget qt :
-                targets.getChunkedTargets(
-                        mMaxBinderTransactionChunkSize)) {
+            @NonNull MergedDirectoryQueries targets, @Nullable CancellationSignal signal) {
+        for (DirectoryQuery query : targets.getChunkedQueries(mMaxBinderTransactionChunkSize)) {
             if (signal != null && signal.isCanceled()) {
                 Log.i(TAG, "Targeted sync execution canceled by signal.");
                 break;
             }
-            String authority = qt.uri().getAuthority();
-            if (authority == null) {
-                Log.w(TAG, "Skipping query target with null authority: " + qt.uri());
-                continue;
-            }
-            PeopleDirectoryInfo directory =
-                    resolvedDirs.computeIfAbsent(
-                            authority, auth -> mDirectoryManager.getDirectoryInfoByAuthority(auth));
-            if (directory == null) {
-                Log.w(TAG, "Directory not found for authority: " + authority);
-                continue;
-            }
             try {
-                mQuerier.queryForRefresh(directory, qt.uri(), qt.queryArgs(), signal);
-                mNotificationDependencyManager.notifyDependents(qt.uri(), qt.queryArgs());
+                mQuerier.queryForRefresh(query, signal);
+                String authority = mQuerier.resolveAuthority(query.getPackageName());
+                if (authority != null) {
+                    mNotificationDependencyManager.notifyDependents(
+                            query.buildDirectoryUri(authority), query.queryParams());
+                }
             } catch (Exception e) {
-                Log.e(TAG, "Failed to refresh directory for target " + qt.uri(), e);
+                Log.e(TAG, "Failed to refresh directory for target " + query.getPackageName(), e);
             }
         }
     }

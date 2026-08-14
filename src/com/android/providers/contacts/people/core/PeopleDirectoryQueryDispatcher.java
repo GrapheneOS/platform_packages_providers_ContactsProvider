@@ -25,22 +25,14 @@ import android.os.CancellationSignal;
 import android.provider.PeopleContract;
 import android.util.Log;
 
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
-import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-import com.android.providers.contacts.people.core.MergedQueryTargets;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
-import com.android.providers.contacts.people.maintenance.QueryTarget;
+import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -57,9 +49,9 @@ public class PeopleDirectoryQueryDispatcher {
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleMaintenanceOrchestrator mMaintenanceOrchestrator;
 
-    private record TargetPartition(
+    private record QueryPartition(
             @NonNull List<PeopleModels.PeopleQueryResult> cachedResults,
-            @NonNull List<QueryArgsUtil.DirectoryQueryTarget> missTargets) {}
+            @NonNull List<DirectoryQuery> missQueries) {}
 
     /**
      * Constructs a new dispatcher with required dependencies.
@@ -90,40 +82,35 @@ public class PeopleDirectoryQueryDispatcher {
      */
     @Nullable
     public Cursor dispatchQueries(
-            @NonNull List<QueryArgsUtil.DirectoryQueryTarget> targets,
+            @NonNull List<DirectoryQuery> queries,
             @NonNull Uri originalUri,
             @Nullable String[] originalProjection,
             @Nullable CancellationSignal cancellationSignal) {
-        if (targets.isEmpty()) return null;
+        if (queries.isEmpty()) return null;
 
         Uri notificationUri = mNotificationDependencyManager.generateNotificationUri();
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, "Generated notification URI: " + notificationUri);
         }
 
-        // 1. Query local SQLite cache first across all targets
-        TargetPartition partition =
-                queryCacheAndPartitionTargets(targets, originalUri, notificationUri);
+        // 1. Query local SQLite cache first across all queries
+        QueryPartition partition = queryCacheAndPartitionQueries(queries, notificationUri);
 
         // 2. If cache miss occurred, trigger targeted sync request via maintenance orchestrator
-        if (!partition.missTargets().isEmpty()) {
+        if (!partition.missQueries().isEmpty()) {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(
                         TAG,
                         "Cache miss detected. Triggering targeted sync via maintenance"
                                 + " orchestrator.");
             }
-            // TODO: b/461859503 - make PeopleMaintenanceOrchestrator API support taking
-            // MergedQueryTargets
-            for (QueryArgsUtil.DirectoryQueryTarget target : partition.missTargets()) {
-                List<QueryParam> params = QueryArgsUtil.unpackQueries(target.queryArgs());
-                if (!params.isEmpty()) {
-                    mMaintenanceOrchestrator.requestTargetedSync(
-                            originalUri,
-                            params,
-                            /* isTriggeredByNewCallLog= */ false,
-                            /* isTriggeredByVoipAppRequest= */ false);
-                }
+            MergedDirectoryQueries missTargets =
+                    MergedDirectoryQueries.from(partition.missQueries());
+            if (!missTargets.isEmpty()) {
+                mMaintenanceOrchestrator.requestTargetedSync(
+                        missTargets,
+                        /* isTriggeredByNewCallLog= */ false,
+                        /* isTriggeredByVoipAppRequest= */ false);
             }
         }
 
@@ -144,27 +131,26 @@ public class PeopleDirectoryQueryDispatcher {
         return resultCursor;
     }
 
-    private TargetPartition queryCacheAndPartitionTargets(
-            @NonNull List<QueryArgsUtil.DirectoryQueryTarget> targets,
-            @NonNull Uri originalUri,
+    private QueryPartition queryCacheAndPartitionQueries(
+            @NonNull List<DirectoryQuery> queries,
             @NonNull Uri notificationUri) {
         List<PeopleModels.PeopleQueryResult> cachedResults = new ArrayList<>();
-        List<QueryArgsUtil.DirectoryQueryTarget> missTargets = new ArrayList<>();
-        for (QueryArgsUtil.DirectoryQueryTarget target : targets) {
-            PeopleDirectoryInfo directory = target.directory();
-            Bundle singleArgs = target.queryArgs();
-            Uri singleUri =
-                    originalUri.buildUpon().authority(directory.authority).clearQuery().build();
-            mNotificationDependencyManager.addDependency(notificationUri, singleUri, singleArgs);
+        List<DirectoryQuery> missQueries = new ArrayList<>();
+        for (DirectoryQuery query : queries) {
+            String authority = mSingleDirectoryQuerier.resolveAuthority(query.getPackageName());
+            if (authority != null) {
+                mNotificationDependencyManager.addDependency(
+                        notificationUri, query.buildDirectoryUri(authority), query.queryParams());
+            }
             PeopleModels.PeopleQueryResult res =
-                    mSingleDirectoryQuerier.queryCachedOnly(directory, singleUri, singleArgs);
+                    mSingleDirectoryQuerier.queryCachedOnly(query);
             if (res != null) {
                 cachedResults.add(res);
             } else {
-                missTargets.add(target);
+                missQueries.add(query);
             }
         }
-        return new TargetPartition(cachedResults, missTargets);
+        return new QueryPartition(cachedResults, missQueries);
     }
 
     private Cursor createEmptyCursorWithNotification(

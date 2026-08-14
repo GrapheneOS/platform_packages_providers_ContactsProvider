@@ -100,7 +100,7 @@ public class PeopleProvider extends ContentProvider {
         PeopleDirectoryManager directoryManager = new PeopleDirectoryManager(context);
         PeopleCacheDao cacheDao = PeopleCacheDao.getInstance(context);
         SinglePeopleDirectoryQuerier singleDirectoryQuerier =
-                new SinglePeopleDirectoryQuerier(context, cacheDao);
+                new SinglePeopleDirectoryQuerier(context, directoryManager, cacheDao);
         NotificationDependencyManager notificationDependencyManager =
                 new NotificationDependencyManager(
                         context.getContentResolver(),

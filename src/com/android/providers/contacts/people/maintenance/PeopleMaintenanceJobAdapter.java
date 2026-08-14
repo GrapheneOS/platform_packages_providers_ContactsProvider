@@ -16,17 +16,15 @@
 package com.android.providers.contacts.people.maintenance;
 
 import android.annotation.NonNull;
-import android.annotation.Nullable;
 import android.app.job.JobParameters;
-import android.app.job.JobService;
 import android.app.job.JobWorkItem;
 import android.os.CancellationSignal;
 import android.util.Log;
 
-import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,9 +33,6 @@ import java.util.Map;
  * Adapter that handles the execution of background maintenance jobs. It delegates the actual work
  * to {@link PeopleMaintenanceRunner} and coordinates with {@link PeopleMaintenanceScheduler} to
  * manage job lifecycle events.
- *
- * <p>The job adapter adapts framework-specific concepts like "Job", "JobParameters" to
- * framework-agnostic code logic executed from {@link PeopleMaintenanceRunner}.
  */
 public class PeopleMaintenanceJobAdapter {
     private static final String TAG = "PeopleMaintenanceJobAdapter";
@@ -140,21 +135,21 @@ public class PeopleMaintenanceJobAdapter {
     }
 
     private void processTargetedSyncJobs(JobParameters params, CancellationSignal signal) {
-        MergedQueryTargets targets = new MergedQueryTargets();
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
         List<JobWorkItem> workItems = new ArrayList<>();
 
         while (!signal.isCanceled()) {
             JobWorkItem work = params.dequeueWork();
             if (work == null) break;
 
-            QueryTarget target = MaintenanceWork.getTarget(work);
-            if (target != null) {
-                targets.add(target);
+            DirectoryQuery query = MaintenanceWork.getQuery(work);
+            if (query != null) {
+                targets.add(query);
                 workItems.add(work);
             } else {
                 Log.w(
                         TAG,
-                        "Expected TARGET work item, got invalid or null target; completing"
+                        "Expected TARGET work item, got invalid or null query; completing"
                                 + " immediately.");
                 params.completeWork(work);
             }
