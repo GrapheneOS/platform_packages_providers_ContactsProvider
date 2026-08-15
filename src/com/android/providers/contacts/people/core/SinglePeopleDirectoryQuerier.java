@@ -19,20 +19,21 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.database.Cursor;
-import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.provider.PeopleContract;
 import android.util.Log;
 
+import com.android.providers.contacts.people.core.PeopleModels.Group;
+import com.android.providers.contacts.people.core.PeopleModels.GroupQueryResult;
+import com.android.providers.contacts.people.core.PeopleModels.PeopleQueryResult;
+import com.android.providers.contacts.people.core.PeopleModels.Person;
+import com.android.providers.contacts.people.core.PeopleModels.PersonQueryResult;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
+import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.util.NeededForTesting;
 
-import com.google.common.collect.ImmutableList;
-
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -44,258 +45,180 @@ import java.util.List;
 public class SinglePeopleDirectoryQuerier {
     private static final String TAG = "SinglePeopleDirectoryQ";
 
-    // The projections are hardcoded because we need to cache all supported fields
-    // for a given directory type, regardless of the requested projection.
-    private enum QueryType {
-        PERSON(PeopleModels.PERSON_PROJECTION) {
-            @Override
-            PeopleModels.PeopleQueryResult getFromCache(
-                    PeopleCacheDao dao,
-                    String pkg,
-                    String authority,
-                    List<QueryParam> queryParams) {
-                return dao.getPersonsFromCache(pkg, authority, queryParams)
-                        .map(PeopleModels.PersonQueryResult::new)
-                        .orElse(null);
-            }
-
-            @Override
-            PeopleModels.PeopleQueryResult cacheResult(
-                    PeopleCacheDao dao,
-                    String pkg,
-                    String authority,
-                    Cursor cursor,
-                    List<QueryParam> queryParams) {
-                List<PeopleModels.Person> persons =
-                        PeopleModels.cursorToPersons(cursor, pkg, authority);
-                dao.cachePersonsQueryResult(pkg, persons, queryParams);
-                return new PeopleModels.PersonQueryResult(persons);
-            }
-
-            @Override
-            void evict(PeopleCacheDao dao, String pkg, String type, List<String> values) {
-                dao.evictPersons(pkg, type, values);
-            }
-
-            @Override
-            boolean isValidSelectionType(String type) {
-                return PeopleContract.Persons.Query.SELECTION_TYPE_PHONE.equals(type)
-                        || PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL.equals(type)
-                        || PeopleContract.Persons.Query.SELECTION_TYPE_GROUP_LOOKUP_KEY.equals(type)
-                        || PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY.equals(type);
-            }
-        },
-        GROUP(PeopleModels.GROUP_PROJECTION) {
-            @Override
-            PeopleModels.PeopleQueryResult getFromCache(
-                    PeopleCacheDao dao,
-                    String pkg,
-                    String authority,
-                    List<QueryParam> queryParams) {
-                return dao.getGroupsFromCache(pkg, authority, queryParams)
-                        .map(PeopleModels.GroupQueryResult::new)
-                        .orElse(null);
-            }
-
-            @Override
-            PeopleModels.PeopleQueryResult cacheResult(
-                    PeopleCacheDao dao,
-                    String pkg,
-                    String authority,
-                    Cursor cursor,
-                    List<QueryParam> queryParams) {
-                List<PeopleModels.Group> groups =
-                        PeopleModels.cursorToGroups(cursor, pkg, authority);
-                dao.cacheGroupsQueryResult(pkg, groups, queryParams);
-                return new PeopleModels.GroupQueryResult(groups);
-            }
-
-            @Override
-            void evict(PeopleCacheDao dao, String pkg, String type, List<String> values) {
-                dao.evictGroups(pkg, type, values);
-            }
-
-            @Override
-            boolean isValidSelectionType(String type) {
-                return PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(type);
-            }
-        };
-
-        final ImmutableList<String> projection;
-
-        QueryType(String[] projection) {
-            this.projection = ImmutableList.copyOf(projection);
-        }
-
-        abstract PeopleModels.PeopleQueryResult getFromCache(
-                PeopleCacheDao dao, String pkg, String authority, List<QueryParam> queryParams);
-
-        abstract PeopleModels.PeopleQueryResult cacheResult(
-                PeopleCacheDao dao,
-                String pkg,
-                String authority,
-                Cursor cursor,
-                List<QueryParam> queryParams);
-
-        abstract void evict(PeopleCacheDao dao, String pkg, String type, List<String> values);
-
-        abstract boolean isValidSelectionType(String selectionType);
-
-        void validateQueryArgs(@Nullable Bundle queryArgs) {
-            if (queryArgs == null) {
-                throw new IllegalArgumentException("Query args cannot be null");
-            }
-            ArrayList<Bundle> queries =
-                    queryArgs.getParcelableArrayList(
-                            PeopleContract.QUERY_ARG_QUERIES, Bundle.class);
-            if (queries == null) {
-                throw new IllegalArgumentException("No queries found for " + queryArgs);
-            }
-
-            for (Bundle q : queries) {
-                String selectionType = q.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE);
-                if (!isValidSelectionType(selectionType)) {
-                    throw new IllegalArgumentException("Invalid selection type: " + selectionType);
-                }
-            }
-        }
-
-        String[] getProjections() {
-            return projection.toArray(new String[0]);
-        }
-    }
-
     private final Context mContext;
+    private final PeopleDirectoryManager mDirectoryManager;
     private final PeopleCacheDao mCacheDao;
 
     @NeededForTesting
     public SinglePeopleDirectoryQuerier(
-            @NonNull Context context, @NonNull PeopleCacheDao cacheDao) {
+            @NonNull Context context,
+            @NonNull PeopleDirectoryManager directoryManager,
+            @NonNull PeopleCacheDao cacheDao) {
         mContext = context;
+        mDirectoryManager = directoryManager;
         mCacheDao = cacheDao;
     }
 
-    private QueryType matchUri(@NonNull Uri uri) {
-        PeopleProviderUriType type = PeopleProviderUriType.matchUri(uri);
-        if (type == null) return null;
-        return switch (type) {
-            case PERSON -> QueryType.PERSON;
-            case GROUP -> QueryType.GROUP;
-            default -> null;
-        };
+    /** Resolves the authority for a given package name using {@link PeopleDirectoryManager}. */
+    @Nullable
+    public String resolveAuthority(@NonNull String packageName) {
+        PeopleDirectoryInfo info = mDirectoryManager.getDirectoryInfoByPackageName(packageName);
+        return info != null ? info.authority() : null;
     }
 
     /**
-     * Queries the given URI using ONLY cached results. Returns null on a cache miss.
+     * Queries using ONLY cached results. Returns null on a cache miss.
      *
-     * <p>URI and queryArgs have to be the People Directory URI and query args, not the platform
-     * URI.
+     * @param query The directory query to execute.
      */
     @NeededForTesting
-    public @Nullable PeopleModels.PeopleQueryResult queryCachedOnly(
-            @NonNull PeopleDirectoryInfo directory, @NonNull Uri uri, @Nullable Bundle queryArgs) {
-        QueryType type = matchUri(uri);
-        if (type == null) {
-            if (Log.isLoggable(TAG, Log.ERROR)) {
-                Log.e(TAG, "Unsupported URI: " + uri);
-            }
-            throw new IllegalArgumentException("Unsupported URI: " + uri);
+    public @Nullable PeopleModels.PeopleQueryResult queryCachedOnly(@NonNull DirectoryQuery query) {
+        String authority = validateAndResolveAuthority(query);
+        if (authority == null) {
+            return emptyResult(query.uriType());
         }
-        type.validateQueryArgs(queryArgs);
-
-        return queryCached(directory, uri, queryArgs, type);
+        return readFromCache(
+                query.uriType(), query.getPackageName(), authority, query.queryParams());
     }
 
     /**
      * Evicts the cache before querying the directory which will update the cache again.
      *
-     * <p>URI and queryArgs have to be the People Directory URI and query args, not the platform
-     * URI.
+     * @param query The directory query to refresh.
+     * @param cancellationSignal Optional cancellation signal.
      */
     @NeededForTesting
     public PeopleModels.PeopleQueryResult queryForRefresh(
-            @NonNull PeopleDirectoryInfo directory,
-            @NonNull Uri uri,
-            @Nullable Bundle queryArgs,
-            @Nullable CancellationSignal cancellationSignal) {
-        QueryType type = matchUri(uri);
-        if (type == null) {
-            if (Log.isLoggable(TAG, Log.ERROR)) {
-                Log.e(TAG, "Unsupported URI: " + uri);
-            }
-            throw new IllegalArgumentException("Unsupported URI: " + uri);
+            @NonNull DirectoryQuery query, @Nullable CancellationSignal cancellationSignal) {
+        String authority = validateAndResolveAuthority(query);
+        if (authority == null) {
+            return emptyResult(query.uriType());
         }
 
-        List<QueryParam> unpackedQueries = QueryArgsUtil.unpackQueries(queryArgs);
-        if (unpackedQueries.isEmpty()) {
-            Log.w(
-                    TAG,
-                    "No queries found for "
-                            + queryArgs
-                            + " when querying "
-                            + directory.authority
-                            + ", "
-                            + uri);
-            return type == QueryType.PERSON
-                    ? new PeopleModels.PersonQueryResult(new ArrayList<>())
-                    : new PeopleModels.GroupQueryResult(new ArrayList<>());
-        }
-
-        for (QueryParam param : unpackedQueries) {
-            type.evict(mCacheDao, directory.packageName, param.type(), param.values());
-        }
-        return queryUncached(directory, uri, queryArgs, cancellationSignal, type);
+        evictCache(query.uriType(), query.getPackageName(), query.queryParams());
+        return queryRemoteAndCache(query, authority, cancellationSignal);
     }
 
-    private PeopleModels.PeopleQueryResult queryUncached(
-            @NonNull PeopleDirectoryInfo directory,
-            @NonNull Uri uri,
-            @Nullable Bundle queryArgs,
-            @Nullable CancellationSignal cancellationSignal,
-            @NonNull QueryType type) {
-        String packageName = directory.packageName;
+    @Nullable
+    private String validateAndResolveAuthority(@NonNull DirectoryQuery query) {
+        validateQueryParams(query.uriType(), query.queryParams());
 
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(TAG, "Querying directory URI: " + uri + ", queryArgs: " + queryArgs);
+        if (query.queryParams().isEmpty()) {
+            Log.w(TAG, "No queries found when querying " + query.getPackageName());
+            return null;
         }
-        List<QueryParam> unpackedQueries = QueryArgsUtil.unpackQueries(queryArgs);
-        try (Cursor result =
-                mContext.getContentResolver()
-                        .query(uri, type.getProjections(), queryArgs, cancellationSignal)) {
+        String authority = resolveAuthority(query.getPackageName());
+        if (authority == null) {
+            Log.w(TAG, "Directory not found for package: " + query.getPackageName());
+            return null;
+        }
+        return authority;
+    }
 
-            if (result != null) {
-                return type.cacheResult(
-                        mCacheDao, packageName, directory.authority, result, unpackedQueries);
-            } else {
-                return type == QueryType.PERSON
-                        ? new PeopleModels.PersonQueryResult(new ArrayList<>())
-                        : new PeopleModels.GroupQueryResult(new ArrayList<>());
+    private static void validateQueryParams(
+            @NonNull PeopleProviderUriType uriType, @NonNull List<QueryParam> queryParams) {
+        for (QueryParam q : queryParams) {
+            boolean valid =
+                    switch (uriType) {
+                        case PERSON ->
+                                switch (q.type()) {
+                                    case PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                                            PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
+                                            PeopleContract.Persons.Query
+                                                    .SELECTION_TYPE_GROUP_LOOKUP_KEY,
+                                            PeopleContract.Persons.Query
+                                                    .SELECTION_TYPE_LOOKUP_KEY -> true;
+                                    default -> false;
+                                };
+                        case GROUP ->
+                                PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(
+                                        q.type());
+                        default -> false;
+                    };
+            if (!valid) {
+                throw new IllegalArgumentException("Invalid selection type: " + q.type());
             }
         }
     }
 
     @Nullable
-    private PeopleModels.PeopleQueryResult queryCached(
-            @NonNull PeopleDirectoryInfo directory,
-            @NonNull Uri uri,
-            @Nullable Bundle queryArgs,
-            @NonNull QueryType type) {
-        List<QueryParam> unpackedQueries = QueryArgsUtil.unpackQueries(queryArgs);
-        if (unpackedQueries.isEmpty()) {
-            Log.w(
-                    TAG,
-                    "No queries found for "
-                            + queryArgs
-                            + " when querying "
-                            + directory.authority
-                            + ", "
-                            + uri);
-            // Return an empty result to mean empty valid result.
-            return type == QueryType.PERSON
-                    ? new PeopleModels.PersonQueryResult(new ArrayList<>())
-                    : new PeopleModels.GroupQueryResult(new ArrayList<>());
+    private PeopleQueryResult readFromCache(
+            @NonNull PeopleProviderUriType uriType,
+            @NonNull String packageName,
+            @NonNull String authority,
+            @NonNull List<QueryParam> params) {
+        return switch (uriType) {
+            case PERSON ->
+                    mCacheDao.getPersonsFromCache(packageName, authority, params)
+                            .map(PersonQueryResult::new)
+                            .orElse(null);
+            case GROUP ->
+                    mCacheDao.getGroupsFromCache(packageName, authority, params)
+                            .map(GroupQueryResult::new)
+                            .orElse(null);
+            default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
+        };
+    }
+
+    private void evictCache(
+            @NonNull PeopleProviderUriType uriType,
+            @NonNull String packageName,
+            @NonNull List<QueryParam> params) {
+        for (QueryParam param : params) {
+            List<String> values = List.copyOf(param.values());
+            switch (uriType) {
+                case PERSON -> mCacheDao.evictPersons(packageName, param.type(), values);
+                case GROUP -> mCacheDao.evictGroups(packageName, param.type(), values);
+                default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
+            }
         }
-        return type.getFromCache(
-                mCacheDao, directory.packageName, directory.authority, unpackedQueries);
+    }
+
+    private PeopleModels.PeopleQueryResult queryRemoteAndCache(
+            @NonNull DirectoryQuery query,
+            @NonNull String authority,
+            @Nullable CancellationSignal cancellationSignal) {
+        String packageName = query.getPackageName();
+        Uri directoryUri = query.buildDirectoryUri(authority);
+        Bundle queryArgs = QueryArgsUtil.packQueries(query.queryParams());
+        PeopleProviderUriType uriType = query.uriType();
+
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "Querying directory URI: " + directoryUri + ", query: " + query);
+        }
+        try (Cursor cursor =
+                mContext.getContentResolver()
+                        .query(
+                                directoryUri,
+                                uriType.getProjection(),
+                                queryArgs,
+                                cancellationSignal)) {
+            if (cursor == null) {
+                return emptyResult(uriType);
+            }
+            return switch (uriType) {
+                case PERSON -> {
+                    List<Person> persons =
+                            PeopleModels.cursorToPersons(cursor, packageName, authority);
+                    mCacheDao.cachePersonsQueryResult(packageName, persons, query.queryParams());
+                    yield new PersonQueryResult(persons);
+                }
+                case GROUP -> {
+                    List<Group> groups =
+                            PeopleModels.cursorToGroups(cursor, packageName, authority);
+                    mCacheDao.cacheGroupsQueryResult(packageName, groups, query.queryParams());
+                    yield new GroupQueryResult(groups);
+                }
+                default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
+            };
+        }
+    }
+
+    private static PeopleQueryResult emptyResult(@NonNull PeopleProviderUriType uriType) {
+        return switch (uriType) {
+            case PERSON -> new PersonQueryResult(List.of());
+            case GROUP -> new GroupQueryResult(List.of());
+            default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
+        };
     }
 }

@@ -51,7 +51,7 @@ class PeopleCacheBatchHelper {
             int start = 0;
             while (start < values.size()) {
                 int end = Math.min(start + (limit - currentSize), values.size());
-                currentChunk.add(new QueryParam(type, values.subList(start, end)));
+                currentChunk.add(QueryParam.of(type, values.subList(start, end)));
                 currentSize += (end - start);
 
                 if (currentSize == limit) {

@@ -15,22 +15,25 @@
  */
 package com.android.providers.contacts.people.core;
 
-import android.os.Bundle;
-import android.provider.PeopleContract;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import androidx.test.filters.SmallTest;
-import androidx.test.runner.AndroidJUnit4;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+
+import android.os.Bundle;
+import android.provider.PeopleContract;
+
+import androidx.test.filters.SmallTest;
+import androidx.test.runner.AndroidJUnit4;
+
+import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -50,60 +53,64 @@ public class QueryArgsUtilTest {
     }
 
     @Test
-    public void extractDirectoryQueryTargets_nullArgs() {
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(null, pkgs -> Collections.emptyList());
+    public void extractDirectoryQueries_nullArgs() {
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        null, PeopleProviderUriType.PERSON, pkgs -> Collections.emptyList());
         assertNull(result);
     }
 
     @Test
-    public void extractDirectoryQueryTargets_emptyQueries() {
+    public void extractDirectoryQueries_emptyQueries() {
         Bundle args = new PeopleContract.Persons.Query.Builder().build();
 
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(args, pkgs -> Collections.emptyList());
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        args, PeopleProviderUriType.PERSON, pkgs -> Collections.emptyList());
         assertNull(result);
     }
 
     @Test
-    public void extractDirectoryQueryTargets_matchSuccessful() {
+    public void extractDirectoryQueries_matchSuccessful() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
                         .addLookupQuery(PKG_2, List.of("key_pkg2"))
                         .build();
 
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(
-                        args, QueryArgsUtilTest::directoryLookup);
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
 
         assertNotNull(result);
         assertEquals(2, result.size());
-        assertEquals(DIR_1, result.get(0).directory());
-        assertEquals(DIR_2, result.get(1).directory());
+        assertEquals(PKG_1, result.get(0).getPackageName());
+        assertEquals(PeopleProviderUriType.PERSON, result.get(0).uriType());
+        assertEquals(PKG_2, result.get(1).getPackageName());
+        assertEquals(PeopleProviderUriType.PERSON, result.get(1).uriType());
     }
 
     @Test
-    public void extractDirectoryQueryTargets_preservesOrder() {
+    public void extractDirectoryQueries_preservesOrder() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_2, List.of("key_pkg2"))
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
                         .build();
 
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(
-                        args, QueryArgsUtilTest::directoryLookup);
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
 
         assertNotNull(result);
         assertEquals(2, result.size());
         // Order should match input: pkg2 first, then pkg1
-        assertEquals(DIR_2, result.get(0).directory());
-        assertEquals(DIR_1, result.get(1).directory());
+        assertEquals(PKG_2, result.get(0).getPackageName());
+        assertEquals(PKG_1, result.get(1).getPackageName());
     }
 
     @Test
-    public void extractDirectoryQueryTargets_duplicatePackages() {
+    public void extractDirectoryQueries_duplicatePackages() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1_a"))
@@ -111,34 +118,24 @@ public class QueryArgsUtilTest {
                         .addLookupQuery(PKG_1, List.of("key_pkg1_b"))
                         .build();
 
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(
-                        args, QueryArgsUtilTest::directoryLookup);
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
 
         assertNotNull(result);
         assertEquals(2, result.size());
         // Order should match first appearance: pkg1 first, then pkg2
-        assertEquals(DIR_1, result.get(0).directory());
-        assertEquals(DIR_2, result.get(1).directory());
+        assertEquals(PKG_1, result.get(0).getPackageName());
+        assertEquals(PKG_2, result.get(1).getPackageName());
 
-        // Verify that pkg1 target contains 2 queries
-        assertEquals(
-                2,
-                result.get(0)
-                        .queryArgs()
-                        .getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class)
-                        .size());
-        // Verify that pkg2 target contains 1 query
-        assertEquals(
-                1,
-                result.get(1)
-                        .queryArgs()
-                        .getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class)
-                        .size());
+        // Verify that pkg1 target contains 2 query params
+        assertEquals(2, result.get(0).queryParams().size());
+        // Verify that pkg2 target contains 1 query param
+        assertEquals(1, result.get(1).queryParams().size());
     }
 
     @Test
-    public void extractDirectoryQueryTargets_invalidPackage_skipped() {
+    public void extractDirectoryQueries_invalidPackage_skipped() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
@@ -146,26 +143,27 @@ public class QueryArgsUtilTest {
                         .addLookupQuery(PKG_2, List.of("key_pkg2"))
                         .build();
 
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(
-                        args, QueryArgsUtilTest::directoryLookup);
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
 
         assertNotNull(result);
         assertEquals(2, result.size());
         // Only valid packages should be included, preserving order
-        assertEquals(DIR_1, result.get(0).directory());
-        assertEquals(DIR_2, result.get(1).directory());
+        assertEquals(PKG_1, result.get(0).getPackageName());
+        assertEquals(PKG_2, result.get(1).getPackageName());
     }
 
     @Test
-    public void extractDirectoryQueryTargets_noMatchingDirectories() {
+    public void extractDirectoryQueries_noMatchingDirectories() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
                         .build();
 
-        List<QueryArgsUtil.DirectoryQueryTarget> result =
-                QueryArgsUtil.extractDirectoryQueryTargets(args, pkgs -> Collections.emptyList());
+        List<DirectoryQuery> result =
+                QueryArgsUtil.extractDirectoryQueries(
+                        args, PeopleProviderUriType.PERSON, pkgs -> Collections.emptyList());
 
         assertNull(result);
     }

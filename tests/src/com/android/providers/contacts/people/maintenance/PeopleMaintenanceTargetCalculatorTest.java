@@ -16,7 +16,6 @@
 package com.android.providers.contacts.people.maintenance;
 
 import static com.google.common.truth.Truth.assertThat;
-
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -25,7 +24,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
-import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
 import android.provider.PeopleContract.Groups;
@@ -35,8 +33,10 @@ import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
 import com.android.providers.contacts.people.PeopleProviderDefaults;
-import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
@@ -92,13 +92,13 @@ public class PeopleMaintenanceTargetCalculatorTest {
 
     @Test
     public void calculateMissingForAll_whenReadersEmpty_returnsEmptyTargets() {
-        MergedQueryTargets targets = mCalculator.calculateMissingForAll(null);
+        MergedDirectoryQueries targets = mCalculator.calculateMissingForAll(null);
 
-        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE)).isEmpty();
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE)).isEmpty();
     }
 
     @Test
-    public void calculateMissingForAll_whenReadersHaveMissingValues_returnsQueryTargets() {
+    public void calculateMissingForAll_whenReadersHaveMissingValues_returnsQueries() {
         stubCallLogs(
                 new LookupItem(LookupType.PERSON, "person_key_1", "pkg1"),
                 new LookupItem(LookupType.GROUP, "group_key_1", "pkg1"));
@@ -126,18 +126,18 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         any(), eq(Persons.Query.SELECTION_TYPE_EMAIL), any(), anyLong()))
                 .thenReturn(Map.of());
 
-        MergedQueryTargets targets = mCalculator.calculateMissingForAll(null);
+        MergedDirectoryQueries targets = mCalculator.calculateMissingForAll(null);
 
-        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE))
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
-                        personTarget(
-                                "auth1",
+                        personQuery(
+                                "pkg1",
                                 Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
                                 "person_key_1"),
-                        groupTarget(
-                                "auth1", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "group_key_1"),
-                        personTarget("auth1", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"),
-                        personTarget("auth2", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"));
+                        groupQuery(
+                                "pkg1", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "group_key_1"),
+                        personQuery("pkg1", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"),
+                        personQuery("pkg2", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"));
     }
 
     @Test
@@ -149,12 +149,12 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         any(), any(), any(), anyLong()))
                 .thenAnswer(invocation -> invocation.getArgument(2));
 
-        MergedQueryTargets targets = mCalculator.calculateMissingForDirectory("pkg1", null);
+        MergedDirectoryQueries targets = mCalculator.calculateMissingForDirectory("pkg1", null);
 
-        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE))
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
-                        personTarget(
-                                "auth1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key_pkg1"));
+                        personQuery(
+                                "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key_pkg1"));
     }
 
     @Test
@@ -171,16 +171,16 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         eq("pkg2"), any(), eq(List.of("recent_group")), anyLong()))
                 .thenReturn(List.of("recent_group"));
 
-        MergedQueryTargets targets = mCalculator.calculateMissingForRecentItems(null);
+        MergedDirectoryQueries targets = mCalculator.calculateMissingForRecentItems(null);
 
-        assertThat(targets.getChunkedTargets(Integer.MAX_VALUE))
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
-                        personTarget(
-                                "auth1",
+                        personQuery(
+                                "pkg1",
                                 Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
                                 "recent_person"),
-                        groupTarget(
-                                "auth2",
+                        groupQuery(
+                                "pkg2",
                                 Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
                                 "recent_group"));
     }
@@ -229,13 +229,19 @@ public class PeopleMaintenanceTargetCalculatorTest {
                 .readEmails(anyInt(), any());
     }
 
-    private static QueryTarget personTarget(String authority, String selectionType, String value) {
-        Uri uri = Persons.CONTENT_URI.buildUpon().authority(authority).build();
-        return new QueryTarget(uri, List.of(new QueryParam(selectionType, List.of(value))));
+    private static DirectoryQuery personQuery(
+            String packageName, String selectionType, String value) {
+        return DirectoryQuery.of(
+                packageName,
+                PeopleProviderUriType.PERSON,
+                List.of(QueryParam.of(selectionType, value)));
     }
 
-    private static QueryTarget groupTarget(String authority, String selectionType, String value) {
-        Uri uri = Groups.CONTENT_URI.buildUpon().authority(authority).build();
-        return new QueryTarget(uri, List.of(new QueryParam(selectionType, List.of(value))));
+    private static DirectoryQuery groupQuery(
+            String packageName, String selectionType, String value) {
+        return DirectoryQuery.of(
+                packageName,
+                PeopleProviderUriType.GROUP,
+                List.of(QueryParam.of(selectionType, value)));
     }
 }

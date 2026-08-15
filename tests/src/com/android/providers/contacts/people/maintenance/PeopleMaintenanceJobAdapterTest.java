@@ -20,23 +20,20 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.app.job.JobParameters;
 import android.app.job.JobWorkItem;
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Bundle;
 import android.os.CancellationSignal;
-import java.util.List;
-
-import com.android.providers.contacts.people.core.MergedQueryTargets;
 
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
+
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -44,6 +41,8 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.mockito.stubbing.OngoingStubbing;
+
+import java.util.List;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -160,33 +159,39 @@ public class PeopleMaintenanceJobAdapterTest {
     @Test
     public void executeJob_targetedSyncJob_unconstrained_runsTargetedSync() {
         int jobId = PeopleJobScheduler.TARGET_UNCONSTRAINED_JOB_ID;
-        Uri uri = Uri.parse("content://com.example.app.authority/path");
-        QueryTarget target = new QueryTarget(uri, List.of());
-        JobWorkItem workItem = MaintenanceWork.targetWork(target);
+        DirectoryQuery query =
+                DirectoryQuery.of("com.example.app", PeopleProviderUriType.PERSON, List.of());
+        JobWorkItem workItem = MaintenanceWork.queryWork(query);
         stubJobWithWork(jobId, workItem);
 
         mAdapter.executeJob(mJobParameters, mCancellationSignal);
 
-        verify(mScheduler).notifyWorkStarted(eq(jobId), eq(null), any(MergedQueryTargets.class));
-        verify(mRunner).executeTargetedSync(any(MergedQueryTargets.class), eq(mCancellationSignal));
+        verify(mScheduler)
+                .notifyWorkStarted(eq(jobId), eq(null), any(MergedDirectoryQueries.class));
+        verify(mRunner)
+                .executeTargetedSync(any(MergedDirectoryQueries.class), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(workItem);
-        verify(mScheduler).notifyWorkFinished(eq(jobId), eq(null), any(MergedQueryTargets.class));
+        verify(mScheduler)
+                .notifyWorkFinished(eq(jobId), eq(null), any(MergedDirectoryQueries.class));
     }
 
     @Test
     public void executeJob_targetedSyncJob_idleCharging_runsTargetedSync() {
         int jobId = PeopleJobScheduler.TARGET_IDLE_CHARGING_JOB_ID;
-        Uri uri = Uri.parse("content://com.example.app.authority/path");
-        QueryTarget target = new QueryTarget(uri, List.of());
-        JobWorkItem workItem = MaintenanceWork.targetWork(target);
+        DirectoryQuery query =
+                DirectoryQuery.of("com.example.app", PeopleProviderUriType.PERSON, List.of());
+        JobWorkItem workItem = MaintenanceWork.queryWork(query);
         stubJobWithWork(jobId, workItem);
 
         mAdapter.executeJob(mJobParameters, mCancellationSignal);
 
-        verify(mScheduler).notifyWorkStarted(eq(jobId), eq(null), any(MergedQueryTargets.class));
-        verify(mRunner).executeTargetedSync(any(MergedQueryTargets.class), eq(mCancellationSignal));
+        verify(mScheduler)
+                .notifyWorkStarted(eq(jobId), eq(null), any(MergedDirectoryQueries.class));
+        verify(mRunner)
+                .executeTargetedSync(any(MergedDirectoryQueries.class), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(workItem);
-        verify(mScheduler).notifyWorkFinished(eq(jobId), eq(null), any(MergedQueryTargets.class));
+        verify(mScheduler)
+                .notifyWorkFinished(eq(jobId), eq(null), any(MergedDirectoryQueries.class));
     }
 
     @Test

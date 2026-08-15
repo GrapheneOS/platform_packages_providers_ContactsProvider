@@ -18,6 +18,7 @@ package com.android.providers.contacts.people.core;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.net.Uri;
+import android.provider.PeopleContract;
 
 /** Enum representing the supported URI types and their default projections. */
 public enum PeopleProviderUriType {
@@ -52,6 +53,26 @@ public enum PeopleProviderUriType {
             case "/groups", "/groups/" -> GROUP;
             case "/directories", "/directories/" -> DIRECTORIES;
             default -> null;
+        };
+    }
+
+    /**
+     * Builds the target directory URI for this URI type and the given directory authority.
+     *
+     * @param authority The directory provider authority.
+     * @return The directory URI (e.g. content://<authority>/persons).
+     * @throws IllegalStateException if the URI type is DIRECTORIES.
+     */
+    @NonNull
+    public Uri buildDirectoryUri(@NonNull String authority) {
+        return switch (this) {
+            case PERSON ->
+                    PeopleContract.Persons.CONTENT_URI.buildUpon().authority(authority).build();
+            case GROUP ->
+                    PeopleContract.Groups.CONTENT_URI.buildUpon().authority(authority).build();
+            case DIRECTORIES ->
+                    throw new IllegalStateException(
+                            "Cannot build directory URI for DIRECTORIES type");
         };
     }
 }

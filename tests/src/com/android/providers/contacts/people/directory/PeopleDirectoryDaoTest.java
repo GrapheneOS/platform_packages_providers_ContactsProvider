@@ -118,9 +118,9 @@ public class PeopleDirectoryDaoTest {
         PeopleDirectoryInfo info1 = null;
         PeopleDirectoryInfo info4 = null;
         for (PeopleDirectoryInfo info : infos) {
-            if ("pkg1".equals(info.packageName)) {
+            if ("pkg1".equals(info.packageName())) {
                 info1 = info;
-            } else if ("pkg4".equals(info.packageName)) {
+            } else if ("pkg4".equals(info.packageName())) {
                 info4 = info;
             }
         }
@@ -151,9 +151,9 @@ public class PeopleDirectoryDaoTest {
         PeopleDirectoryInfo info1 = null;
         PeopleDirectoryInfo info3 = null;
         for (PeopleDirectoryInfo info : infos) {
-            if ("pkg1".equals(info.packageName)) {
+            if ("pkg1".equals(info.packageName())) {
                 info1 = info;
-            } else if ("pkg3".equals(info.packageName)) {
+            } else if ("pkg3".equals(info.packageName())) {
                 info3 = info;
             }
         }
@@ -201,10 +201,10 @@ public class PeopleDirectoryDaoTest {
         PeopleDirectoryInfo info1 = null;
         PeopleDirectoryInfo info2 = null;
         for (PeopleDirectoryInfo info : infos) {
-            if ("pkg1".equals(info.packageName)) {
+            if ("pkg1".equals(info.packageName())) {
                 info1 = info;
             }
-            if ("pkg2".equals(info.packageName)) {
+            if ("pkg2".equals(info.packageName())) {
                 info2 = info;
             }
         }
@@ -235,7 +235,7 @@ public class PeopleDirectoryDaoTest {
     private void assertDirectoryInfo(
             String expectedAuth, String expectedPkg, PeopleDirectoryInfo actual) {
         assertNotNull(actual);
-        assertEquals(expectedAuth, actual.authority);
-        assertEquals(expectedPkg, actual.packageName);
+        assertEquals(expectedAuth, actual.authority());
+        assertEquals(expectedPkg, actual.packageName());
     }
 }

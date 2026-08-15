@@ -16,12 +16,15 @@
 package com.android.providers.contacts.people;
 
 import android.provider.PeopleContract;
+import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.FakePeopleDirectory;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 import com.android.providers.contacts.people.core.PeopleCacheDbHelper;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleModels;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
+import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
@@ -149,7 +152,8 @@ public class PeopleProviderDelegateTest {
 
         mDirectoryManager = new PeopleDirectoryManager(mContext);
         mCacheDao = PeopleCacheDao.getInstance(mContext);
-        mSingleDirectoryQuerier = new SinglePeopleDirectoryQuerier(mContext, mCacheDao);
+        mSingleDirectoryQuerier =
+                new SinglePeopleDirectoryQuerier(mContext, mDirectoryManager, mCacheDao);
         when(mMockNotificationDependencyManager.generateNotificationUri())
                 .thenAnswer(
                         invocation ->
@@ -420,7 +424,7 @@ public class PeopleProviderDelegateTest {
             assertThat(result.getCount()).isEqualTo(0);
         }
         verify(mOrchestrator, never())
-                .requestTargetedSync(any(), any(), anyBoolean(), anyBoolean());
+                .requestTargetedSync(any(MergedDirectoryQueries.class), anyBoolean(), anyBoolean());
         verify(mMockNotificationDependencyManager, never()).notifyDependents(any(), any());
     }
 
@@ -434,7 +438,7 @@ public class PeopleProviderDelegateTest {
             assertThat(result.getCount()).isEqualTo(0);
         }
         verify(mOrchestrator, never())
-                .requestTargetedSync(any(), any(), anyBoolean(), anyBoolean());
+                .requestTargetedSync(any(MergedDirectoryQueries.class), anyBoolean(), anyBoolean());
         verify(mMockNotificationDependencyManager, never()).notifyDependents(any(), any());
     }
 
@@ -454,7 +458,11 @@ public class PeopleProviderDelegateTest {
             assertThat(result).isNotNull();
             assertThat(result.getCount()).isEqualTo(0);
         }
-        verify(mOrchestrator).requestTargetedSync(eq(queryUri), any(), eq(false), eq(false));
+        verify(mOrchestrator)
+                .requestTargetedSync(
+                        any(MergedDirectoryQueries.class),
+                        /* isTriggeredByNewCallLog= */ eq(false),
+                        /* isTriggeredByVoipAppRequest= */ eq(false));
     }
 
     @Test
@@ -695,21 +703,21 @@ public class PeopleProviderDelegateTest {
                 mDelegate.refresh(TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, extras, null);
         assertThat(result).isTrue();
 
-        Uri expectedUri = dependencyUri.buildUpon().authority(TEST_AUTHORITY_1).build();
         verify(mOrchestrator)
                 .requestTargetedSync(
-                        eq(expectedUri),
                         argThat(
-                                params ->
-                                        params.size() == 1
-                                                && params.get(0)
+                                (DirectoryQuery q) ->
+                                        q.getPackageName().equals(TEST_PACKAGE_1)
+                                                && q.uriType() == PeopleProviderUriType.PERSON
+                                                && q.queryParams().size() == 1
+                                                && q.queryParams().get(0)
                                                         .type()
                                                         .equals(
                                                                 PeopleContract.Persons.Query
                                                                         .SELECTION_TYPE_LOOKUP_KEY)
-                                                && params.get(0)
+                                                && q.queryParams().get(0)
                                                         .values()
-                                                        .equals(List.of("lookup_key_1"))),
+                                                        .equals(Set.of("lookup_key_1"))),
                         eq(false),
                         eq(true));
     }
@@ -1323,12 +1331,15 @@ public class PeopleProviderDelegateTest {
     }
 
     private void syncCacheDatabase(Uri uri, Bundle queryArgs) {
-        List<PeopleDirectoryInfo> dirs = mDirectoryManager.getAllDirectoryInfos();
-        if (dirs == null) return;
-        for (PeopleDirectoryInfo dir : dirs) {
+        PeopleProviderUriType uriType = PeopleProviderUriType.matchUri(uri);
+        if (uriType == null) return;
+        List<DirectoryQuery> queries =
+                QueryArgsUtil.extractDirectoryQueries(
+                        queryArgs, uriType, mDirectoryManager::getDirectoryInfosByPackageNames);
+        if (queries == null) return;
+        for (DirectoryQuery query : queries) {
             try {
-                Uri singleUri = uri.buildUpon().authority(dir.authority).clearQuery().build();
-                mSingleDirectoryQuerier.queryForRefresh(dir, singleUri, queryArgs, null);
+                mSingleDirectoryQuerier.queryForRefresh(query, null);
             } catch (Exception ignored) {
                 // Ignore query failures from misbehaving test directories
             }

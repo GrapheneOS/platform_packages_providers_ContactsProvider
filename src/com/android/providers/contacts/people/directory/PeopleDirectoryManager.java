@@ -258,8 +258,8 @@ public class PeopleDirectoryManager {
             Map<String, PeopleDirectoryInfo> byAuth = new HashMap<>();
             Map<String, PeopleDirectoryInfo> byPkg = new HashMap<>();
             for (PeopleDirectoryInfo dir : dirs) {
-                byAuth.put(dir.authority, dir);
-                byPkg.put(dir.packageName, dir);
+                byAuth.put(dir.authority(), dir);
+                byPkg.put(dir.packageName(), dir);
             }
             this.cacheByAuthority = byAuth;
             this.cacheByPackage = byPkg;

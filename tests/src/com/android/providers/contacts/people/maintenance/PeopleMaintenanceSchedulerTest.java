@@ -27,7 +27,6 @@ import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.app.job.JobWorkItem;
 import android.content.Context;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
@@ -37,9 +36,10 @@ import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
 import com.android.providers.contacts.people.PeopleProviderDefaults;
-import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryParam;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 
 import org.junit.Before;
@@ -50,7 +50,6 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -93,8 +92,7 @@ public class PeopleMaintenanceSchedulerTest {
     }
 
     private List<QueryParam> createQueryParams(String type, String... values) {
-        QueryParam param = new QueryParam(type, Arrays.asList(values));
-        return List.of(param);
+        return List.of(QueryParam.of(type, values));
     }
 
     @Test
@@ -166,10 +164,9 @@ public class PeopleMaintenanceSchedulerTest {
 
     @Test
     public void enqueueTargetRefresh_enqueued() {
-        stubDirectory(1L, "auth", "pkg");
         List<QueryParam> params = createQueryParams("lookup", "key1");
-        QueryTarget qt = new QueryTarget(Uri.parse("content://auth/people"), params);
-        MergedQueryTargets targets = mergedQueryTargetsOf(qt);
+        DirectoryQuery query = DirectoryQuery.of("pkg", PeopleProviderUriType.PERSON, params);
+        MergedDirectoryQueries targets = mergedQueriesOf(query);
 
         mScheduler.enqueueTargetRefresh(targets, false);
         mTestHandler.flush();
@@ -180,22 +177,22 @@ public class PeopleMaintenanceSchedulerTest {
         assertThat(jobCaptor.getValue().getId())
                 .isEqualTo(PeopleJobScheduler.TARGET_UNCONSTRAINED_JOB_ID);
         JobWorkItem work = workCaptor.getValue();
-        QueryTarget target = MaintenanceWork.getTarget(work);
-        assertThat(target).isNotNull();
-        assertThat(target.uri()).isEqualTo(qt.uri());
+        DirectoryQuery actualQuery = MaintenanceWork.getQuery(work);
+        assertThat(actualQuery).isNotNull();
+        assertThat(actualQuery.getPackageName()).isEqualTo("pkg");
+        assertThat(actualQuery.uriType()).isEqualTo(PeopleProviderUriType.PERSON);
+        assertThat(actualQuery.queryParams()).isEqualTo(params);
     }
 
     @Test
     public void enqueueTargetRefresh_multiple_merged() {
-        stubDirectory(1L, "auth1", "pkg1");
         List<QueryParam> params1 = createQueryParams("lookup", "key1");
-        QueryTarget qt1 = new QueryTarget(Uri.parse("content://auth1/people"), params1);
-        MergedQueryTargets targets1 = mergedQueryTargetsOf(qt1);
+        DirectoryQuery query1 = DirectoryQuery.of("pkg1", PeopleProviderUriType.PERSON, params1);
+        MergedDirectoryQueries targets1 = mergedQueriesOf(query1);
 
-        stubDirectory(2L, "auth2", "pkg2");
         List<QueryParam> params2 = createQueryParams("lookup", "key2");
-        QueryTarget qt2 = new QueryTarget(Uri.parse("content://auth2/people"), params2);
-        MergedQueryTargets targets2 = mergedQueryTargetsOf(qt2);
+        DirectoryQuery query2 = DirectoryQuery.of("pkg2", PeopleProviderUriType.PERSON, params2);
+        MergedDirectoryQueries targets2 = mergedQueriesOf(query2);
 
         mScheduler.enqueueTargetRefresh(targets1, false);
         mScheduler.enqueueTargetRefresh(targets2, false);
@@ -213,17 +210,16 @@ public class PeopleMaintenanceSchedulerTest {
                         PeopleJobScheduler.TARGET_UNCONSTRAINED_JOB_ID);
         assertThat(
                         works.stream()
-                                .map(work -> MaintenanceWork.getTarget(work).uri().getAuthority())
+                                .map(work -> MaintenanceWork.getQuery(work).getPackageName())
                                 .collect(Collectors.toList()))
-                .containsExactly("auth1", "auth2");
+                .containsExactly("pkg1", "pkg2");
     }
 
     @Test
     public void enqueueTargetRefresh_idleCharging() {
-        stubDirectory(1L, "auth", "pkg");
         List<QueryParam> params = createQueryParams("lookup", "key1");
-        QueryTarget qt = new QueryTarget(Uri.parse("content://auth/people"), params);
-        MergedQueryTargets targets = mergedQueryTargetsOf(qt);
+        DirectoryQuery query = DirectoryQuery.of("pkg", PeopleProviderUriType.PERSON, params);
+        MergedDirectoryQueries targets = mergedQueriesOf(query);
 
         mScheduler.enqueueTargetRefresh(targets, true);
         mTestHandler.flush();
@@ -236,16 +232,10 @@ public class PeopleMaintenanceSchedulerTest {
         assertThat(jobInfo.isRequireCharging()).isTrue();
     }
 
-    private PeopleDirectoryInfo stubDirectory(long id, String auth, String pkg) {
-        PeopleDirectoryInfo dir = new PeopleDirectoryInfo(id, auth, pkg);
-        when(mMockDirectoryManager.getDirectoryInfoByAuthority(auth)).thenReturn(dir);
-        return dir;
-    }
-
-    private static MergedQueryTargets mergedQueryTargetsOf(QueryTarget... targets) {
-        MergedQueryTargets merged = new MergedQueryTargets();
-        for (QueryTarget target : targets) {
-            merged.add(target);
+    private static MergedDirectoryQueries mergedQueriesOf(DirectoryQuery... queries) {
+        MergedDirectoryQueries merged = new MergedDirectoryQueries();
+        for (DirectoryQuery query : queries) {
+            merged.add(query);
         }
         return merged;
     }

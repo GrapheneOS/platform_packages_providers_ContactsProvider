@@ -37,6 +37,7 @@ import android.permission.flags.Flags;
 import android.provider.PeopleContract;
 import android.util.Log;
 
+import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
@@ -116,9 +117,7 @@ public class PeopleProviderDelegate {
         registerPackageChangeReceiver();
         mChangeObserver =
                 new PeopleChangeObserver(
-                        mContext,
-                        mOrchestrator,
-                        mContentChangesDebounceMsSupplier.get());
+                        mContext, mOrchestrator, mContentChangesDebounceMsSupplier.get());
         mChangeObserver.startObserving();
         return true;
     }
@@ -227,11 +226,11 @@ public class PeopleProviderDelegate {
             if (type == PeopleProviderUriType.DIRECTORIES) {
                 return mDirectoryManager.queryDirectoriesTable(canAccess, projection);
             }
-            List<QueryArgsUtil.DirectoryQueryTarget> targets =
-                    QueryArgsUtil.extractDirectoryQueryTargets(
-                            queryArgs, mDirectoryManager::getDirectoryInfosByPackageNames);
+            List<DirectoryQuery> directoryQueries =
+                    QueryArgsUtil.extractDirectoryQueries(
+                            queryArgs, type, mDirectoryManager::getDirectoryInfosByPackageNames);
 
-            if (targets == null || targets.isEmpty()) {
+            if (directoryQueries == null || directoryQueries.isEmpty()) {
                 Log.w(TAG, "No matching directories or queries");
                 String[] actualProjection = projection;
                 if (actualProjection == null) {
@@ -240,23 +239,22 @@ public class PeopleProviderDelegate {
                 return new MatrixCursor(actualProjection);
             }
 
-            targets =
-                    targets.stream()
+            directoryQueries =
+                    directoryQueries.stream()
                             .filter(
-                                    target -> {
-                                        String targetPackage = target.directory().packageName;
-                                        boolean visible = canAccess.test(targetPackage);
+                                    query -> {
+                                        boolean visible = canAccess.test(query.getPackageName());
                                         if (!visible) {
                                             Log.w(
                                                     TAG,
                                                     "Filtering out invisible target package: "
-                                                            + targetPackage);
+                                                            + query.getPackageName());
                                         }
                                         return visible;
                                     })
                             .toList();
 
-            if (targets.isEmpty()) {
+            if (directoryQueries.isEmpty()) {
                 Log.w(TAG, "No visible matching directories or queries");
                 String[] actualProjection = projection;
                 if (actualProjection == null) {
@@ -265,7 +263,8 @@ public class PeopleProviderDelegate {
                 return new MatrixCursor(actualProjection);
             }
 
-            return mQueryDispatcher.dispatchQueries(targets, uri, projection, cancellationSignal);
+            return mQueryDispatcher.dispatchQueries(
+                    directoryQueries, uri, projection, cancellationSignal);
         } finally {
             Trace.endSection();
         }
@@ -313,12 +312,15 @@ public class PeopleProviderDelegate {
                 Log.e(TAG, "No directory URI found in extras");
                 return false;
             }
-            Uri singleUri =
-                    directoryUri.buildUpon().authority(directory.authority).clearQuery().build();
+            PeopleProviderUriType uriType = PeopleProviderUriType.matchUri(directoryUri);
+            if (uriType == null) {
+                Log.e(TAG, "Unsupported directory URI: " + directoryUri);
+                return false;
+            }
             List<QueryParam> params = QueryArgsUtil.unpackQueries(extras);
+            DirectoryQuery query = DirectoryQuery.of(callingPackage, uriType, params);
             mOrchestrator.requestTargetedSync(
-                    singleUri,
-                    params,
+                    query,
                     /* isTriggeredByNewCallLog= */ false,
                     /* isTriggeredByVoipAppRequest= */ true);
             return true;

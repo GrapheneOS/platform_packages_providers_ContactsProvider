@@ -15,29 +15,25 @@
  */
 package com.android.providers.contacts.people.maintenance;
 
-import com.android.providers.contacts.people.core.MergedQueryTargets;
-
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.CancellationSignal;
 
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
 import com.android.providers.contacts.people.PeopleProviderDefaults;
-import com.android.providers.contacts.people.core.QueryArgsUtil;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 
@@ -76,65 +72,70 @@ public class PeopleMaintenanceRunnerTest {
 
     @Test
     public void executeIdleMaintenance_runsQueries() {
-        PeopleDirectoryInfo dir1 = stubDirectory(1L, "auth1", "pkg1");
-        Uri uri1 = Uri.parse("content://auth1/people");
-        List<QueryParam> params1 = List.of(new QueryParam("lookup", List.of("key1")));
-        QueryTarget qt1 = new QueryTarget(uri1, params1);
-        PeopleDirectoryInfo dir2 = stubDirectory(2L, "auth2", "pkg2");
-        Uri uri2 = Uri.parse("content://auth2/people");
-        List<QueryParam> params2 = List.of(new QueryParam("lookup", List.of("key2")));
-        QueryTarget qt2 = new QueryTarget(uri2, params2);
-        MergedQueryTargets targets = mergedQueryTargetsOf(qt1, qt2);
+        when(mQuerier.resolveAuthority("pkg1")).thenReturn("auth1");
+        when(mQuerier.resolveAuthority("pkg2")).thenReturn("auth2");
+
+        DirectoryQuery q1 =
+                DirectoryQuery.of(
+                        "pkg1",
+                        PeopleProviderUriType.PERSON,
+                        List.of(QueryParam.of("lookup", "key1")));
+        DirectoryQuery q2 =
+                DirectoryQuery.of(
+                        "pkg2",
+                        PeopleProviderUriType.PERSON,
+                        List.of(QueryParam.of("lookup", "key2")));
+        MergedDirectoryQueries targets = mergedQueriesOf(q1, q2);
         when(mTargetCalculator.calculateMissingForAll(mCancellationSignal)).thenReturn(targets);
 
         mRunner.executeIdleMaintenance(mCancellationSignal);
 
-        verify(mQuerier)
-                .queryForRefresh(
-                        eq(dir1),
-                        eq(uri1),
-                        argThat(b -> bundlesEqual(b, qt1.queryArgs())),
-                        eq(mCancellationSignal));
-        verify(mQuerier)
-                .queryForRefresh(
-                        eq(dir2),
-                        eq(uri2),
-                        argThat(b -> bundlesEqual(b, qt2.queryArgs())),
-                        eq(mCancellationSignal));
+        verify(mQuerier).queryForRefresh(eq(q1), eq(mCancellationSignal));
+        verify(mQuerier).queryForRefresh(eq(q2), eq(mCancellationSignal));
+        verify(mMockNotificationDependencyManager)
+                .notifyDependents(eq(Uri.parse("content://auth1/persons")), eq(q1.queryParams()));
+        verify(mMockNotificationDependencyManager)
+                .notifyDependents(eq(Uri.parse("content://auth2/persons")), eq(q2.queryParams()));
     }
 
     @Test
     public void executePackageMaintenance_runsQueries() {
         String pkg = "com.example.app";
-        PeopleDirectoryInfo dir = stubDirectory(1L, "auth", "pkg");
-        Uri uri = Uri.parse("content://auth/people");
-        List<QueryParam> params = List.of(new QueryParam("lookup", List.of("key1")));
-        QueryTarget qt = new QueryTarget(uri, params);
-        MergedQueryTargets targets = mergedQueryTargetsOf(qt);
+        when(mQuerier.resolveAuthority(pkg)).thenReturn("auth");
+
+        DirectoryQuery query =
+                DirectoryQuery.of(
+                        pkg,
+                        PeopleProviderUriType.PERSON,
+                        List.of(QueryParam.of("lookup", "key1")));
+        MergedDirectoryQueries targets = mergedQueriesOf(query);
         when(mTargetCalculator.calculateMissingForDirectory(pkg, mCancellationSignal))
                 .thenReturn(targets);
 
         mRunner.executePackageMaintenance(pkg, mCancellationSignal);
 
-        verify(mQuerier)
-                .queryForRefresh(
-                        eq(dir),
-                        eq(uri),
-                        argThat(b -> bundlesEqual(b, qt.queryArgs())),
-                        eq(mCancellationSignal));
+        verify(mQuerier).queryForRefresh(eq(query), eq(mCancellationSignal));
+        verify(mMockNotificationDependencyManager)
+                .notifyDependents(eq(Uri.parse("content://auth/persons")), eq(query.queryParams()));
     }
 
     @Test
     public void executeTargetedSync_respectsCancellation() {
-        stubDirectory(1L, "auth1", "pkg1");
-        Uri uri1 = Uri.parse("content://auth1/people");
-        List<QueryParam> params1 = List.of(new QueryParam("lookup", List.of("key1")));
-        QueryTarget qt1 = new QueryTarget(uri1, params1);
-        stubDirectory(2L, "auth2", "pkg2");
-        Uri uri2 = Uri.parse("content://auth2/people");
-        List<QueryParam> params2 = List.of(new QueryParam("lookup", List.of("key2")));
-        QueryTarget qt2 = new QueryTarget(uri2, params2);
-        MergedQueryTargets targets = mergedQueryTargetsOf(qt1, qt2);
+        when(mQuerier.resolveAuthority("pkg1")).thenReturn("auth1");
+        when(mQuerier.resolveAuthority("pkg2")).thenReturn("auth2");
+
+        DirectoryQuery q1 =
+                DirectoryQuery.of(
+                        "pkg1",
+                        PeopleProviderUriType.PERSON,
+                        List.of(QueryParam.of("lookup", "key1")));
+        DirectoryQuery q2 =
+                DirectoryQuery.of(
+                        "pkg2",
+                        PeopleProviderUriType.PERSON,
+                        List.of(QueryParam.of("lookup", "key2")));
+        MergedDirectoryQueries targets = mergedQueriesOf(q1, q2);
+
         CancellationSignal signal = new CancellationSignal();
         doAnswer(
                         invocation -> {
@@ -142,29 +143,17 @@ public class PeopleMaintenanceRunnerTest {
                             return null;
                         })
                 .when(mQuerier)
-                .queryForRefresh(any(), any(), any(), eq(signal));
+                .queryForRefresh(any(), eq(signal));
 
         mRunner.executeTargetedSync(targets, signal);
 
-        verify(mQuerier, times(1)).queryForRefresh(any(), any(), any(), eq(signal));
+        verify(mQuerier, times(1)).queryForRefresh(any(), eq(signal));
     }
 
-    private static boolean bundlesEqual(Bundle b1, Bundle b2) {
-        if (b1 == b2) return true;
-        if (b1 == null || b2 == null) return false;
-        return QueryArgsUtil.unpackQueries(b1).equals(QueryArgsUtil.unpackQueries(b2));
-    }
-
-    private PeopleDirectoryInfo stubDirectory(long id, String auth, String pkg) {
-        PeopleDirectoryInfo dir = new PeopleDirectoryInfo(id, auth, pkg);
-        when(mDirectoryManager.getDirectoryInfoByAuthority(auth)).thenReturn(dir);
-        return dir;
-    }
-
-    private static MergedQueryTargets mergedQueryTargetsOf(QueryTarget... targets) {
-        MergedQueryTargets merged = new MergedQueryTargets();
-        for (QueryTarget target : targets) {
-            merged.add(target);
+    private static MergedDirectoryQueries mergedQueriesOf(DirectoryQuery... queries) {
+        MergedDirectoryQueries merged = new MergedDirectoryQueries();
+        for (DirectoryQuery query : queries) {
+            merged.add(query);
         }
         return merged;
     }

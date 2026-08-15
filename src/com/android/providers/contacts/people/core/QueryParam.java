@@ -16,10 +16,14 @@
 package com.android.providers.contacts.people.core;
 
 import android.annotation.NonNull;
-import java.util.List;
-import com.android.providers.contacts.util.NeededForTesting;
 import android.provider.PeopleContract.Groups;
 import android.provider.PeopleContract.Persons;
+
+import com.android.providers.contacts.util.NeededForTesting;
+
+import java.util.Collection;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * Represents a batched collection of parameters of a specific selection type to look up in the
@@ -33,4 +37,29 @@ import android.provider.PeopleContract.Persons;
  *     lookup keys) to look up.
  */
 @NeededForTesting
-public record QueryParam(@NonNull String type, @NonNull List<String> values) {}
+public record QueryParam(@NonNull String type, @NonNull Set<String> values) {
+
+    public QueryParam {
+        Objects.requireNonNull(type, "type cannot be null");
+        Objects.requireNonNull(values, "values cannot be null");
+        values = Set.copyOf(values);
+    }
+
+    public QueryParam(@NonNull String type, @NonNull Collection<String> values) {
+        this(type, Set.copyOf(values));
+    }
+
+    /** Factory creating a QueryParam from a collection of values. */
+    public static QueryParam of(@NonNull String type, @NonNull Collection<String> values) {
+        return new QueryParam(type, values);
+    }
+
+    /** Factory creating a QueryParam from vararg values. */
+    public static QueryParam of(@NonNull String type, @NonNull String... values) {
+        return new QueryParam(type, Set.of(values));
+    }
+
+    public boolean isEmpty() {
+        return values.isEmpty();
+    }
+}

@@ -22,19 +22,18 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-import android.net.Uri;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
-import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.PeopleProviderDefaults;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
-
-import com.android.providers.contacts.people.PeopleProviderDefaults;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -105,7 +104,7 @@ public class PeopleMaintenanceOrchestratorTest {
 
     @Test
     public void requestTargetedSync_immediate() {
-        MergedQueryTargets targets = createMergedQueryTargets(1);
+        MergedDirectoryQueries targets = createMergedDirectoryQueries(1);
 
         mOrchestrator.requestTargetedSync(targets, true, false);
 
@@ -115,7 +114,7 @@ public class PeopleMaintenanceOrchestratorTest {
 
     @Test
     public void requestTargetedSync_scheduleUnconstrained() {
-        MergedQueryTargets targets = createMergedQueryTargets(5);
+        MergedDirectoryQueries targets = createMergedDirectoryQueries(5);
 
         mOrchestrator.requestTargetedSync(targets, false, true);
 
@@ -125,7 +124,7 @@ public class PeopleMaintenanceOrchestratorTest {
 
     @Test
     public void requestTargetedSync_scheduleIdleCharging() {
-        MergedQueryTargets targets = createMergedQueryTargets(5);
+        MergedDirectoryQueries targets = createMergedDirectoryQueries(5);
 
         mOrchestrator.requestTargetedSync(targets, false, false);
 
@@ -133,11 +132,10 @@ public class PeopleMaintenanceOrchestratorTest {
         verify(mRunner, never()).executeTargetedSync(any(), any());
     }
 
-    private MergedQueryTargets createMergedQueryTargets(int size) {
-        MergedQueryTargets targets = new MergedQueryTargets();
+    private MergedDirectoryQueries createMergedDirectoryQueries(int size) {
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
         for (int i = 0; i < size; i++) {
-            targets.addQueryValues(
-                    Uri.parse("content://authority/persons/" + i), "phone", List.of("1"));
+            targets.add("pkg" + i, PeopleProviderUriType.PERSON, "phone", List.of("1"));
         }
         return targets;
     }

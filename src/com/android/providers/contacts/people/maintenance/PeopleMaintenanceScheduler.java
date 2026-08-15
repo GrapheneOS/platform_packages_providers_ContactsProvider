@@ -23,15 +23,14 @@ import android.app.job.JobWorkItem;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.HandlerThread;
 import android.util.Log;
 
 import com.android.internal.annotations.GuardedBy;
-import com.android.internal.annotations.VisibleForTesting;
-import com.android.providers.contacts.people.core.MergedQueryTargets;
+import com.android.providers.contacts.people.core.DirectoryQuery;
+import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.QueryParam;
 
@@ -59,10 +58,10 @@ public class PeopleMaintenanceScheduler {
     @GuardedBy("mLock")
     private final Set<String> mEnqueuedPackages = new HashSet<>();
 
-    // MergedQueryTargets-based deduplication, tracking targets that have been enqueued but work not
-    // yet started.
+    // MergedDirectoryQueries-based deduplication, tracking targets that have been enqueued
+    // but work not yet started.
     @GuardedBy("mLock")
-    private final MergedQueryTargets mEnqueuedTargets = new MergedQueryTargets();
+    private final MergedDirectoryQueries mEnqueuedTargets = new MergedDirectoryQueries();
 
     PeopleMaintenanceScheduler(
             @NonNull Context context,
@@ -122,7 +121,7 @@ public class PeopleMaintenanceScheduler {
 
     /** Enqueues a targeted sync request, debouncing multiple requests. */
     public void enqueueTargetRefresh(
-            @NonNull MergedQueryTargets targets, boolean requireIdleAndCharging) {
+            @NonNull MergedDirectoryQueries targets, boolean requireIdleAndCharging) {
         if (requireIdleAndCharging) {
             mIdleDebouncer.add(targets);
         } else {
@@ -135,7 +134,7 @@ public class PeopleMaintenanceScheduler {
      * of enqueued work.
      */
     public void notifyWorkStarted(
-            int jobId, @Nullable String packageName, @Nullable MergedQueryTargets targets) {
+            int jobId, @Nullable String packageName, @Nullable MergedDirectoryQueries targets) {
         switch (jobId) {
             case PeopleJobScheduler.PACKAGE_UNCONSTRAINED_JOB_ID -> {
                 if (packageName == null) {
@@ -161,11 +160,11 @@ public class PeopleMaintenanceScheduler {
 
     /** Callback to notify the scheduler that a job has finished execution. */
     public void notifyWorkFinished(
-            int jobId, @Nullable String packageName, @Nullable MergedQueryTargets targets) {
+            int jobId, @Nullable String packageName, @Nullable MergedDirectoryQueries targets) {
         // TODO: b/461859503 - maybe this is a good place to notify URIs.
     }
 
-    private void drainBuffer(MergedQueryTargets buffer, boolean requireIdleAndCharging) {
+    private void drainBuffer(MergedDirectoryQueries buffer, boolean requireIdleAndCharging) {
         if (buffer == null || buffer.isEmpty()) return;
 
         // If some targets are already enqueued, no need to enqueue these targets again.
@@ -174,7 +173,7 @@ public class PeopleMaintenanceScheduler {
             if (buffer.isEmpty()) return;
             mEnqueuedTargets.addAll(buffer);
         }
-        MergedQueryTargets successfullyEnqueued =
+        MergedDirectoryQueries successfullyEnqueued =
                 mJobScheduler.enqueueTargets(buffer, requireIdleAndCharging);
 
         // If some targets failed to be enqueued, remove them from the set of enqueued targets.
@@ -191,21 +190,21 @@ public class PeopleMaintenanceScheduler {
     }
 }
 
-/** Utility to debounce and buffer {@link MergedQueryTargets} requests before processing. */
+/** Utility to debounce and buffer {@link MergedDirectoryQueries} requests before processing. */
 class TargetDebouncer {
     private final Handler mHandler;
     private final long mDelayMs;
-    private final Consumer<MergedQueryTargets> mOnFlush;
+    private final Consumer<MergedDirectoryQueries> mOnFlush;
     private final Object mLock;
     private final Runnable mRunnable = this::flush;
 
     @GuardedBy("mLock")
-    private MergedQueryTargets mBuffer = new MergedQueryTargets();
+    private MergedDirectoryQueries mBuffer = new MergedDirectoryQueries();
 
     TargetDebouncer(
             @NonNull Handler handler,
             long delayMs,
-            @NonNull Consumer<MergedQueryTargets> onFlush,
+            @NonNull Consumer<MergedDirectoryQueries> onFlush,
             @NonNull Object lock) {
         mHandler = handler;
         mDelayMs = delayMs;
@@ -213,7 +212,7 @@ class TargetDebouncer {
         mLock = lock;
     }
 
-    void add(@NonNull MergedQueryTargets targets) {
+    void add(@NonNull MergedDirectoryQueries targets) {
         synchronized (mLock) {
             mBuffer.addAll(targets);
             mHandler.removeCallbacks(mRunnable);
@@ -222,11 +221,11 @@ class TargetDebouncer {
     }
 
     private void flush() {
-        MergedQueryTargets targetsToDrain;
+        MergedDirectoryQueries targetsToDrain;
         synchronized (mLock) {
             if (mBuffer.isEmpty()) return;
             targetsToDrain = mBuffer;
-            mBuffer = new MergedQueryTargets();
+            mBuffer = new MergedDirectoryQueries();
         }
         mOnFlush.accept(targetsToDrain);
     }
@@ -310,8 +309,9 @@ class PeopleJobScheduler {
      * Enqueues a targeted sync request. See {@link TARGET_UNCONSTRAINED_JOB_ID} and {@link
      * TARGET_IDLE_CHARGING_JOB_ID}.
      */
-    MergedQueryTargets enqueueTargets(MergedQueryTargets targets, boolean requireIdleAndCharging) {
-        MergedQueryTargets successfullyEnqueued = new MergedQueryTargets();
+    MergedDirectoryQueries enqueueTargets(
+            MergedDirectoryQueries targets, boolean requireIdleAndCharging) {
+        MergedDirectoryQueries successfullyEnqueued = new MergedDirectoryQueries();
         if (mJobScheduler == null || targets == null || targets.isEmpty()) {
             return successfullyEnqueued;
         }
@@ -319,17 +319,15 @@ class PeopleJobScheduler {
         int jobId =
                 requireIdleAndCharging ? TARGET_IDLE_CHARGING_JOB_ID : TARGET_UNCONSTRAINED_JOB_ID;
         JobInfo jobInfo = createJobInfo(jobId, requireIdleAndCharging);
-        for (QueryTarget qt :
-                targets.getChunkedTargets(
-                        mMaxBinderTransactionChunkSize)) {
-            JobWorkItem workItem = MaintenanceWork.targetWork(qt);
+        for (DirectoryQuery query : targets.getChunkedQueries(mMaxBinderTransactionChunkSize)) {
+            JobWorkItem workItem = MaintenanceWork.queryWork(query);
             int result = mJobScheduler.enqueue(jobInfo, workItem);
             if (result == JobScheduler.RESULT_SUCCESS) {
-                successfullyEnqueued.add(qt);
+                successfullyEnqueued.add(query);
             } else {
                 Log.e(
                         PeopleMaintenanceScheduler.TAG,
-                        "Failed to enqueue target " + qt.uri() + ": " + result);
+                        "Failed to enqueue target query " + query.getPackageName() + ": " + result);
             }
         }
         return successfullyEnqueued;
@@ -346,18 +344,19 @@ class PeopleJobScheduler {
 /** Utility class to encode parameters into {@link JobWorkItem}s and decode them back. */
 class MaintenanceWork {
     private static final String EXTRA_PKG = "pkg";
-    private static final String EXTRA_URI = "uri";
+    private static final String EXTRA_URI_TYPE = "uri_type";
     private static final String EXTRA_QUERY_ARGS = "queryArgs";
 
     static JobWorkItem packageWork(String packageName) {
         return new JobWorkItem(new Intent().putExtra(EXTRA_PKG, packageName));
     }
 
-    static JobWorkItem targetWork(QueryTarget target) {
+    static JobWorkItem queryWork(DirectoryQuery query) {
         Intent intent =
                 new Intent()
-                        .putExtra(EXTRA_URI, target.uri())
-                        .putExtra(EXTRA_QUERY_ARGS, target.queryArgs());
+                        .putExtra(EXTRA_PKG, query.getPackageName())
+                        .putExtra(EXTRA_URI_TYPE, query.uriType().name())
+                        .putExtra(EXTRA_QUERY_ARGS, QueryArgsUtil.packQueries(query.queryParams()));
         return new JobWorkItem(intent);
     }
 
@@ -368,17 +367,19 @@ class MaintenanceWork {
     }
 
     @Nullable
-    static QueryTarget getTarget(JobWorkItem work) {
+    static DirectoryQuery getQuery(JobWorkItem work) {
         Intent intent = work.getIntent();
         if (intent == null) {
             return null;
         }
-        Uri uri = intent.getParcelableExtra(EXTRA_URI, Uri.class);
+        String pkg = intent.getStringExtra(EXTRA_PKG);
+        String uriTypeName = intent.getStringExtra(EXTRA_URI_TYPE);
         Bundle queryArgs = intent.getParcelableExtra(EXTRA_QUERY_ARGS, Bundle.class);
-        if (uri == null || queryArgs == null) {
+        if (pkg == null || uriTypeName == null || queryArgs == null) {
             return null;
         }
+        PeopleProviderUriType uriType = PeopleProviderUriType.valueOf(uriTypeName);
         List<QueryParam> params = QueryArgsUtil.unpackQueries(queryArgs);
-        return new QueryTarget(uri, params);
+        return DirectoryQuery.of(pkg, uriType, params);
     }
 }
