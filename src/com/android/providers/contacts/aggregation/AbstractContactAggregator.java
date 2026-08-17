@@ -162,6 +162,7 @@ public abstract class AbstractContactAggregator {
     protected SQLiteStatement mSendToVoicemailUpdate;
     protected SQLiteStatement mPinnedUpdate;
     protected SQLiteStatement mContactColorUpdate;
+    protected SQLiteStatement mColorFlagsUpdate;
     protected SQLiteStatement mContactIdAndMarkAggregatedUpdate;
     protected SQLiteStatement mContactIdUpdate;
     protected SQLiteStatement mContactUpdate;
@@ -365,6 +366,15 @@ public abstract class AbstractContactAggregator {
                 + Tables.RAW_CONTACTS + " WHERE " + RawContacts._ID + "=?"
                 + " AND " + RawContacts.COLOR + " IS NOT NULL"
                 + "), " + Contacts.COLOR + ")"
+                + " WHERE " + Contacts._ID + "=?");
+
+        // Update the contact's color_flags only if the incoming raw_contact have color_flags set.
+        mColorFlagsUpdate = db.compileStatement("UPDATE " + Tables.CONTACTS + " SET "
+                + Contacts.COLOR_FLAGS + "=IFNULL((SELECT "
+                + RawContacts.COLOR_FLAGS + " FROM "
+                + Tables.RAW_CONTACTS + " WHERE " + RawContacts._ID + "=?"
+                + " AND " + RawContacts.COLOR_FLAGS + " IS NOT NULL"
+                + "), " + Contacts.COLOR_FLAGS + ")"
                 + " WHERE " + Contacts._ID + "=?");
 
         mContactIdAndMarkAggregatedUpdate = db.compileStatement(
@@ -1285,7 +1295,8 @@ public abstract class AbstractContactAggregator {
                         + Data.IS_SUPER_PRIMARY + ","
                         + Photo.PHOTO_FILE_ID + ","
                         + SQL_FORMAT_HAS_SUPER_PRIMARY_NAME + ","
-                        + RawContacts.COLOR
+                        + RawContacts.COLOR + ","
+                        + RawContacts.COLOR_FLAGS
                         + " FROM " + Tables.RAW_CONTACTS
                         + " JOIN " + Tables.ACCOUNTS + " ON ("
                     + AccountsColumns.CONCRETE_ID + "=" + RawContactsColumns.CONCRETE_ACCOUNT_ID
@@ -1323,6 +1334,7 @@ public abstract class AbstractContactAggregator {
         int PHOTO_FILE_ID = 16;
         int HAS_SUPER_PRIMARY_NAME = 17;
         int RAW_CONTACT_COLOR = 18;
+        int RAW_CONTACT_COLOR_FLAGS = 19;
     }
 
     protected interface ContactReplaceSqlStatement {
@@ -1341,7 +1353,8 @@ public abstract class AbstractContactAggregator {
                         + Contacts.HAS_PHONE_NUMBER + "=?, "
                         + Contacts.LOOKUP_KEY + "=?, "
                         + Contacts.CONTACT_LAST_UPDATED_TIMESTAMP + "=?, "
-                        + Contacts.COLOR + "=? "
+                        + Contacts.COLOR + "=?, "
+                        + Contacts.COLOR_FLAGS + "=? "
                         + " WHERE " + Contacts._ID + "=?";
 
         String INSERT_SQL =
@@ -1358,9 +1371,10 @@ public abstract class AbstractContactAggregator {
                         + Contacts.HAS_PHONE_NUMBER + ", "
                         + Contacts.LOOKUP_KEY + ", "
                         + Contacts.CONTACT_LAST_UPDATED_TIMESTAMP + ", "
-                        + Contacts.COLOR
+                        + Contacts.COLOR + ", "
+                        + Contacts.COLOR_FLAGS
                         + ") " +
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
         int NAME_RAW_CONTACT_ID = 1;
         int PHOTO_ID = 2;
@@ -1375,7 +1389,8 @@ public abstract class AbstractContactAggregator {
         int LOOKUP_KEY = 11;
         int CONTACT_LAST_UPDATED_TIMESTAMP = 12;
         int CONTACT_COLOR = 13;
-        int CONTACT_ID = 14;
+        int CONTACT_COLOR_FLAGS = 14;
+        int CONTACT_ID = 15;
     }
 
     /**
@@ -1415,6 +1430,7 @@ public abstract class AbstractContactAggregator {
         int contactTimesContacted = 0;
         int contactStarred = 0;
         String contactColor = null;
+        long contactColorFlags = -1;
         int contactPinned = Integer.MAX_VALUE;
         int hasPhoneNumber = 0;
         StringBuilder lookupKey = new StringBuilder();
@@ -1474,6 +1490,10 @@ public abstract class AbstractContactAggregator {
 
                     if (!c.isNull(RawContactsQuery.RAW_CONTACT_COLOR)) {
                         contactColor = c.getString(RawContactsQuery.RAW_CONTACT_COLOR);
+                    }
+
+                    if (!c.isNull(RawContactsQuery.RAW_CONTACT_COLOR_FLAGS)) {
+                        contactColorFlags = c.getLong(RawContactsQuery.RAW_CONTACT_COLOR_FLAGS);
                     }
 
                     // contactPinned should be the lowest value of its constituent raw contacts,
@@ -1556,6 +1576,11 @@ public abstract class AbstractContactAggregator {
                 contactPinned);
         DatabaseUtils.bindObjectToProgram(statement, ContactReplaceSqlStatement.CONTACT_COLOR,
                 contactColor);
+        if (contactColorFlags != -1) {
+            statement.bindLong(ContactReplaceSqlStatement.CONTACT_COLOR_FLAGS, contactColorFlags);
+        } else {
+            statement.bindNull(ContactReplaceSqlStatement.CONTACT_COLOR_FLAGS);
+        }
         statement.bindLong(ContactReplaceSqlStatement.HAS_PHONE_NUMBER,
                 hasPhoneNumber);
         statement.bindString(ContactReplaceSqlStatement.LOOKUP_KEY,
@@ -1979,6 +2004,16 @@ public abstract class AbstractContactAggregator {
         mContactColorUpdate.bindLong(1, rawContactId);
         mContactColorUpdate.bindLong(2, contactId);
         mContactColorUpdate.execute();
+    }
+
+    public final void updateContactColorFlags(long rawContactId) {
+        long contactId = mDbHelper.getContactId(rawContactId);
+        if (contactId == 0) {
+            return;
+        }
+        mColorFlagsUpdate.bindLong(1, rawContactId);
+        mColorFlagsUpdate.bindLong(2, contactId);
+        mColorFlagsUpdate.execute();
     }
 
     /**

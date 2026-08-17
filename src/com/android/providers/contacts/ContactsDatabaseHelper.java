@@ -156,7 +156,7 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
      *   1800-1899 C
      * </pre>
      */
-    static final int DATABASE_VERSION = 1801;
+    static final int DATABASE_VERSION = 1802;
     private static final int MINIMUM_SUPPORTED_VERSION = 700;
 
     @VisibleForTesting
@@ -460,6 +460,7 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
 
         public static final String CONCRETE_STARRED = Tables.CONTACTS + "." + Contacts.STARRED;
         String CONCRETE_COLOR = Tables.CONTACTS + "." + Contacts.COLOR;
+        String CONCRETE_COLOR_FLAGS = Tables.CONTACTS + "." + Contacts.COLOR_FLAGS;
         public static final String CONCRETE_PINNED = Tables.CONTACTS + "." + Contacts.PINNED;
         public static final String CONCRETE_CUSTOM_RINGTONE = Tables.CONTACTS + "."
                 + Contacts.CUSTOM_RINGTONE;
@@ -509,6 +510,8 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 Tables.RAW_CONTACTS + "." + RawContacts.PINNED;
         String CONCRETE_COLOR =
                 Tables.RAW_CONTACTS + "." + RawContacts.COLOR;
+        String CONCRETE_COLOR_FLAGS =
+                Tables.RAW_CONTACTS + "." + RawContacts.COLOR_FLAGS;
 
         public static final String CONCRETE_METADATA_DIRTY =
                 Tables.RAW_CONTACTS + "." + RawContacts.METADATA_DIRTY;
@@ -1294,6 +1297,7 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 Contacts.STARRED + " INTEGER NOT NULL DEFAULT 0," +
                 Contacts.PINNED + " INTEGER NOT NULL DEFAULT " + PinnedPositions.UNPINNED + "," +
                 Contacts.COLOR + " TEXT," +
+                Contacts.COLOR_FLAGS + " INTEGER," +
                 Contacts.HAS_PHONE_NUMBER + " INTEGER NOT NULL DEFAULT 0," +
                 Contacts.LOOKUP_KEY + " TEXT," +
                 ContactsColumns.LAST_STATUS_UPDATE_ID + " INTEGER REFERENCES data(_id)," +
@@ -1333,6 +1337,7 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 RawContacts.STARRED + " INTEGER NOT NULL DEFAULT 0," +
                 RawContacts.PINNED + " INTEGER NOT NULL DEFAULT " + PinnedPositions.UNPINNED +
                     "," + RawContacts.COLOR + " TEXT," +
+                RawContacts.COLOR_FLAGS + " INTEGER," +
                 RawContacts.DISPLAY_NAME_PRIMARY + " TEXT," +
                 RawContacts.DISPLAY_NAME_ALTERNATIVE + " TEXT," +
                 RawContacts.DISPLAY_NAME_SOURCE + " INTEGER NOT NULL DEFAULT " +
@@ -1951,7 +1956,9 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 + ContactsColumns.CONCRETE_PINNED
                         + " AS " + Contacts.PINNED + ","
                 + ContactsColumns.CONCRETE_COLOR
-                        + " AS " + Contacts.COLOR;
+                        + " AS " + Contacts.COLOR + "," +
+                ContactsColumns.CONCRETE_COLOR_FLAGS
+                        + " AS " + Contacts.COLOR_FLAGS;
 
         String contactNameColumns =
                 "name_raw_contact." + RawContacts.DISPLAY_NAME_SOURCE
@@ -2023,7 +2030,8 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 + "0 AS " + RawContacts.LR_TIMES_CONTACTED + ","
                 + RawContacts.STARRED + ","
                 + RawContacts.PINNED + ","
-                + RawContacts.COLOR;
+                + RawContacts.COLOR + ","
+                + RawContacts.COLOR_FLAGS;
 
         String rawContactsSelect = "SELECT "
                 + RawContactsColumns.CONCRETE_ID + " AS " + RawContacts._ID + ","
@@ -2070,6 +2078,8 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 + " AS " + Contacts.PINNED + ", "
                 + ContactsColumns.CONCRETE_COLOR
                 + " AS " + Contacts.COLOR + ", "
+                + ContactsColumns.CONCRETE_COLOR_FLAGS
+                + " AS " + Contacts.COLOR_FLAGS + ", "
 
                 + "0 AS " + Contacts.RAW_TIMES_CONTACTED + ", "
                 + "0 AS " + Contacts.LR_TIMES_CONTACTED;
@@ -2101,6 +2111,7 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 + DataColumns.CONCRETE_ID + " AS " + RawContacts.Entity.DATA_ID + ","
                 + RawContactsColumns.CONCRETE_STARRED + " AS " + RawContacts.STARRED + ","
                 + RawContactsColumns.CONCRETE_COLOR + " AS " + RawContacts.COLOR + ","
+                + RawContactsColumns.CONCRETE_COLOR_FLAGS + " AS " + RawContacts.COLOR_FLAGS + ","
                 + dbForProfile() + " AS " + RawContacts.RAW_CONTACT_IS_USER_PROFILE + ","
                 + Tables.GROUPS + "." + Groups.SOURCE_ID + " AS " + GroupMembership.GROUP_SOURCE_ID
                 + " FROM " + Tables.RAW_CONTACTS
@@ -2707,6 +2718,12 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
             upgradeToVersion1801(db);
             upgradeViewsAndTriggers = true;
             oldVersion = 1801;
+        }
+
+        if (isUpgradeRequired(oldVersion, newVersion, 1802)) {
+            upgradeToVersion1802(db);
+            upgradeViewsAndTriggers = true;
+            oldVersion = 1802;
         }
 
         // We extracted "calls" and "voicemail_status" at this point, but we can't remove them here
@@ -3601,6 +3618,32 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
         } catch (SQLException ignore) {
             Log.v(TAG, "Version 1801: Columns already exist, skipping upgrade steps.");
         }
+    }
+
+    private void upgradeToVersion1802(SQLiteDatabase db) {
+        Log.i(TAG, "Attempting upgrade to version 1802");
+        db.execSQL(
+                "ALTER TABLE " + Tables.CONTACTS + " ADD " + Contacts.COLOR_FLAGS
+                        + " INTEGER;");
+        db.execSQL(
+                "ALTER TABLE " + Tables.RAW_CONTACTS + " ADD " + RawContacts.COLOR_FLAGS
+                        + " INTEGER;");
+        // Conditionally seed default value as 3 if 'color' is present
+        db.execSQL("UPDATE " + Tables.CONTACTS + " SET " + Contacts.COLOR_FLAGS
+                + " = 3 WHERE " + Contacts.COLOR + " IS NOT NULL AND "
+                + Contacts.COLOR + " != '" + ContactsContract.COLOR_NONE + "';");
+        db.execSQL("UPDATE " + Tables.RAW_CONTACTS + " SET " + RawContacts.COLOR_FLAGS
+                + " = 3 WHERE " + RawContacts.COLOR + " IS NOT NULL AND "
+                + RawContacts.COLOR + " != '" + ContactsContract.COLOR_NONE + "';");
+        // Conditionally seed default value as 0 if 'color' is 'NONE'
+        db.execSQL("UPDATE " + Tables.CONTACTS + " SET " + Contacts.COLOR_FLAGS
+                + " = 0 WHERE " + Contacts.COLOR + " = '"
+                + ContactsContract.COLOR_NONE + "';");
+        db.execSQL("UPDATE " + Tables.RAW_CONTACTS + " SET " + RawContacts.COLOR_FLAGS
+                + " = 0 WHERE " + RawContacts.COLOR + " = '"
+                + ContactsContract.COLOR_NONE + "';");
+
+        Log.i(TAG, "Upgrade to version 1802 successful");
     }
 
     protected void migrateIccIdToSubId() {
@@ -5102,6 +5145,7 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
                 + RawContactsColumns.CONCRETE_ID + ", "
                 + RawContactsColumns.CONCRETE_STARRED + ", "
                 + RawContactsColumns.CONCRETE_COLOR + ", "
+                + RawContactsColumns.CONCRETE_COLOR_FLAGS + ", "
                 + dbForProfile() + " AS " + RawContacts.RAW_CONTACT_IS_USER_PROFILE + ", "
                 + Tables.DATA + "." + Data.IS_SUPER_PRIMARY + ", "
                 + DataColumns.CONCRETE_IS_PRIMARY + ", "
