@@ -602,6 +602,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Contacts.CONTACT_STATUS_LABEL,
                                 Contacts.CONTACT_STATUS_ICON,
                                 Contacts.CONTACT_LAST_UPDATED_TIMESTAMP));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -651,6 +654,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
                                 DataUsageStatColumns.LR_TIMES_USED,
                                 DataUsageStatColumns.LR_LAST_TIME_USED));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -705,6 +711,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Phone.LABEL,
                                 Phone.IS_SUPER_PRIMARY,
                                 Phone.CONTACT_ID));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -758,6 +767,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Contacts.CONTACT_STATUS_ICON,
                                 Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
                                 SearchSnippets.SNIPPET));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -806,6 +818,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 RawContacts.SYNC2,
                                 RawContacts.SYNC3,
                                 RawContacts.SYNC4));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(RawContacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(RawContacts.COLOR);
         }
@@ -992,6 +1007,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Contacts.CONTACT_STATUS_ICON,
                                 Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
                                 GroupMembership.GROUP_SOURCE_ID));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -1078,6 +1096,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Contacts.CONTACT_STATUS_ICON,
                                 Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
                                 GroupMembership.GROUP_SOURCE_ID));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -1181,6 +1202,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 GroupMembership.GROUP_SOURCE_ID,
                                 Contacts.Entity.TIMES_USED,
                                 Contacts.Entity.LAST_TIME_USED));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(Contacts.COLOR);
         }
@@ -1242,6 +1266,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 Data.SYNC3,
                                 Data.SYNC4,
                                 GroupMembership.GROUP_SOURCE_ID));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(RawContacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(RawContacts.COLOR);
         }
@@ -1282,6 +1309,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 PhoneLookup.NORMALIZED_NUMBER,
                                 Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
                                 Data.PREFERRED_PHONE_ACCOUNT_ID));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(PhoneLookup.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(PhoneLookup.COLOR);
         }
@@ -1324,6 +1354,9 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
                                 PhoneLookup.NORMALIZED_NUMBER,
                                 Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME,
                                 Data.PREFERRED_PHONE_ACCOUNT_ID));
+        if (android.app.Flags.messagingLights()) {
+            projection.add(PhoneLookup.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             projection.add(PhoneLookup.COLOR);
         }
@@ -11165,6 +11198,125 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
             fail("Should throw IllegalArgumentException");
         } catch (IllegalArgumentException e) {
             // Expected
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(android.app.Flags.FLAG_MESSAGING_LIGHTS)
+    public void testInsertColorFlags_flagEnabled() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR_FLAGS, 3);
+        Uri rawContactUri = mResolver.insert(RawContacts.CONTENT_URI, values);
+        long rawContactId = ContentUris.parseId(rawContactUri);
+
+        Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                        new String[] {RawContacts.COLOR_FLAGS},
+                        null,
+                        null,
+                        null);
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals(3, c.getInt(0));
+        } finally {
+            c.close();
+        }
+    }
+
+    @Test
+    @RequiresFlagsDisabled(android.app.Flags.FLAG_MESSAGING_LIGHTS)
+    public void testInsertColorFlags_flagDisabled() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR_FLAGS, 3);
+        Uri rawContactUri = mResolver.insert(RawContacts.CONTENT_URI, values);
+        long rawContactId = ContentUris.parseId(rawContactUri);
+
+        Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                        null,
+                        null,
+                        null,
+                        null);
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals(-1, c.getColumnIndex(RawContacts.COLOR_FLAGS));
+        } finally {
+            c.close();
+        }
+    }
+
+
+    @Test
+    @RequiresFlagsEnabled(android.app.Flags.FLAG_MESSAGING_LIGHTS)
+    public void testContactColorFlagsUpdate_flagEnabled() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR_FLAGS, 1);
+        Uri rawContactUri = mResolver.insert(RawContacts.CONTENT_URI, values);
+        long rawContactId = ContentUris.parseId(rawContactUri);
+
+        // Update color flags
+        ContentValues updateValues = new ContentValues();
+        updateValues.put(RawContacts.COLOR_FLAGS, 3);
+        mResolver.update(
+                ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                updateValues,
+                null,
+                null);
+
+        Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                        new String[] {RawContacts.COLOR_FLAGS},
+                        null,
+                        null,
+                        null);
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals(3, c.getInt(0));
+        } finally {
+            c.close();
+        }
+    }
+
+    @Test
+    @RequiresFlagsDisabled(android.app.Flags.FLAG_MESSAGING_LIGHTS)
+    public void testContactColorFlagsUpdate_flagDisabled() {
+        ContentValues values = new ContentValues();
+        values.put(RawContacts.ACCOUNT_NAME, "test_account");
+        values.put(RawContacts.ACCOUNT_TYPE, "test_type");
+        values.put(RawContacts.COLOR_FLAGS, 1);
+        Uri rawContactUri = mResolver.insert(RawContacts.CONTENT_URI, values);
+        long rawContactId = ContentUris.parseId(rawContactUri);
+
+        // Update color flags
+        ContentValues updateValues = new ContentValues();
+        updateValues.put(RawContacts.COLOR_FLAGS, 3);
+        mResolver.update(
+                ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                updateValues,
+                null,
+                null);
+
+        Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawContactId),
+                        null,
+                        null,
+                        null,
+                        null);
+        try {
+            assertTrue(c.moveToFirst());
+            assertEquals(-1, c.getColumnIndex(RawContacts.COLOR_FLAGS));
+        } finally {
+            c.close();
         }
     }
 
