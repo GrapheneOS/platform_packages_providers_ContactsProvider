@@ -177,12 +177,8 @@ public class PeopleMaintenanceScheduler {
                 mJobScheduler.enqueueTargets(buffer, requireIdleAndCharging);
 
         // If some targets failed to be enqueued, remove them from the set of enqueued targets.
-        if (successfullyEnqueued.isEmpty()) {
-            synchronized (mLock) {
-                mEnqueuedTargets.removeAll(buffer);
-            }
-        } else if (successfullyEnqueued.size() < buffer.size()) {
-            buffer.removeAll(successfullyEnqueued);
+        buffer.removeAll(successfullyEnqueued);
+        if (!buffer.isEmpty()) {
             synchronized (mLock) {
                 mEnqueuedTargets.removeAll(buffer);
             }
