@@ -40,14 +40,13 @@ public class DirectoryQueryTest {
 
     @Test
     public void constructor_nullTarget_throwsNullPointerException() {
-        assertThrows(
-                NullPointerException.class,
-                () -> new DirectoryQuery(null, List.of()));
+        assertThrows(NullPointerException.class, () -> new DirectoryQuery(null, List.of()));
     }
 
     @Test
     public void constructor_nullQueryParams_defaultsToEmptyList() {
         DirectoryQuery query = DirectoryQuery.of(PKG, PeopleProviderUriType.PERSON, null);
+
         assertTrue(query.queryParams().isEmpty());
         assertTrue(query.isEmpty());
     }
@@ -55,22 +54,25 @@ public class DirectoryQueryTest {
     @Test
     public void buildDirectoryUri_personUriType() {
         DirectoryQuery query = DirectoryQuery.of(PKG, PeopleProviderUriType.PERSON, List.of());
-        assertEquals(
-                Uri.parse("content://com.example.provider/persons"),
-                query.buildDirectoryUri(AUTHORITY));
+
+        Uri uri = query.buildDirectoryUri(AUTHORITY);
+
+        assertEquals(Uri.parse("content://com.example.provider/persons"), uri);
     }
 
     @Test
     public void buildDirectoryUri_groupUriType() {
         DirectoryQuery query = DirectoryQuery.of(PKG, PeopleProviderUriType.GROUP, List.of());
-        assertEquals(
-                Uri.parse("content://com.example.provider/groups"),
-                query.buildDirectoryUri(AUTHORITY));
+
+        Uri uri = query.buildDirectoryUri(AUTHORITY);
+
+        assertEquals(Uri.parse("content://com.example.provider/groups"), uri);
     }
 
     @Test
     public void getPackageNameAndUriType() {
         DirectoryQuery query = DirectoryQuery.of(PKG, PeopleProviderUriType.PERSON, List.of());
+
         assertEquals(PKG, query.getPackageName());
         assertEquals(PeopleProviderUriType.PERSON, query.uriType());
     }
@@ -79,16 +81,13 @@ public class DirectoryQueryTest {
     public void queryParams_immutableCopy() {
         List<QueryParam> mutableList = new ArrayList<>();
         mutableList.add(QueryParam.of("phone", "12345"));
+
         DirectoryQuery query = DirectoryQuery.of(PKG, PeopleProviderUriType.PERSON, mutableList);
 
         assertFalse(query.isEmpty());
         assertEquals(1, query.queryParams().size());
-
-        // Modifying original list should not affect the record's list
         mutableList.clear();
         assertEquals(1, query.queryParams().size());
-
-        // Attempting to modify the returned list should throw UnsupportedOperationException
         assertThrows(
                 UnsupportedOperationException.class,
                 () -> query.queryParams().add(QueryParam.of("email", "a@b.com")));

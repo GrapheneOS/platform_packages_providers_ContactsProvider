@@ -74,7 +74,6 @@ public class PeopleMaintenanceRunnerTest {
     public void executeIdleMaintenance_runsQueries() {
         when(mQuerier.resolveAuthority("pkg1")).thenReturn("auth1");
         when(mQuerier.resolveAuthority("pkg2")).thenReturn("auth2");
-
         DirectoryQuery q1 =
                 DirectoryQuery.of(
                         "pkg1",
@@ -102,7 +101,6 @@ public class PeopleMaintenanceRunnerTest {
     public void executePackageMaintenance_runsQueries() {
         String pkg = "com.example.app";
         when(mQuerier.resolveAuthority(pkg)).thenReturn("auth");
-
         DirectoryQuery query =
                 DirectoryQuery.of(
                         pkg,
@@ -123,7 +121,6 @@ public class PeopleMaintenanceRunnerTest {
     public void executeTargetedSync_respectsCancellation() {
         when(mQuerier.resolveAuthority("pkg1")).thenReturn("auth1");
         when(mQuerier.resolveAuthority("pkg2")).thenReturn("auth2");
-
         DirectoryQuery q1 =
                 DirectoryQuery.of(
                         "pkg1",
@@ -135,7 +132,6 @@ public class PeopleMaintenanceRunnerTest {
                         PeopleProviderUriType.PERSON,
                         List.of(QueryParam.of("lookup", "key2")));
         MergedDirectoryQueries targets = mergedQueriesOf(q1, q2);
-
         CancellationSignal signal = new CancellationSignal();
         doAnswer(
                         invocation -> {
