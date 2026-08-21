@@ -181,9 +181,7 @@ class PeopleCacheStatementHelper {
         try {
             queryId = mInsertPersonQueryMetadataStatement.executeInsert();
         } catch (android.database.sqlite.SQLiteException e) {
-            if (Log.isLoggable(TAG, Log.ERROR)) {
-                Log.e(TAG, "Failed to insert query entry: " + queryValue, e);
-            }
+            Log.e(TAG, "Failed to insert query entry: " + queryValue, e);
             return;
         }
 
@@ -208,9 +206,7 @@ class PeopleCacheStatementHelper {
         try {
             mInsertGroupQueryMetadataStatement.executeInsert();
         } catch (android.database.sqlite.SQLiteException e) {
-            if (Log.isLoggable(TAG, Log.ERROR)) {
-                Log.e(TAG, "Failed to insert group query entry: " + queryValue, e);
-            }
+            Log.e(TAG, "Failed to insert group query entry: " + queryValue, e);
         }
     }
 

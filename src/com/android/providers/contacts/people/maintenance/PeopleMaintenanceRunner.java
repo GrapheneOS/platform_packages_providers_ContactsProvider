@@ -50,21 +50,38 @@ public class PeopleMaintenanceRunner {
 
     /** Executes maintenance for all directories on the calling thread. */
     public void executeIdleMaintenance(@Nullable CancellationSignal signal) {
+        Log.i(TAG, "Starting executeIdleMaintenance");
         MergedDirectoryQueries targets = mTargetCalculator.calculateMissingForAll(signal);
         executeTargetedSync(targets, signal);
+        Log.i(
+                TAG,
+                "Completed executeIdleMaintenance with "
+                        + targets.size()
+                        + " targeted queries.");
     }
 
     /** Executes maintenance for a specific package on the calling thread. */
     public void executePackageMaintenance(
             @NonNull String packageName, @Nullable CancellationSignal signal) {
+        Log.i(TAG, "Starting executePackageMaintenance for package: " + packageName);
         MergedDirectoryQueries targets =
                 mTargetCalculator.calculateMissingForDirectory(packageName, signal);
         executeTargetedSync(targets, signal);
+        Log.i(
+                TAG,
+                "Completed executePackageMaintenance for "
+                        + packageName
+                        + " with "
+                        + targets.size()
+                        + " targeted queries.");
     }
 
     /** Executes targeted sync for specific targets on the calling thread. */
     public void executeTargetedSync(
             @NonNull MergedDirectoryQueries targets, @Nullable CancellationSignal signal) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "Executing targeted sync for " + targets.size() + " query targets.");
+        }
         for (DirectoryQuery query : targets.getChunkedQueries(mMaxBinderTransactionChunkSize)) {
             if (signal != null && signal.isCanceled()) {
                 Log.i(TAG, "Targeted sync execution canceled by signal.");
@@ -78,7 +95,11 @@ public class PeopleMaintenanceRunner {
                             query.buildDirectoryUri(authority), query.queryParams());
                 }
             } catch (Exception e) {
-                Log.e(TAG, "Failed to refresh directory for target " + query.getPackageName(), e);
+                Log.e(
+                        TAG,
+                        "Failed to refresh directory for target package "
+                                + query.getPackageName(),
+                        e);
             }
         }
     }

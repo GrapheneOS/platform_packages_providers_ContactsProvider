@@ -138,6 +138,7 @@ class PeopleMaintenanceJobServiceDelegate {
             return false;
         }
 
+        Log.i(TAG, "Starting JobService job ID: " + params.getJobId());
         var signal = new CancellationSignal();
         mActiveSignals.put(params.getJobId(), signal);
 
@@ -151,6 +152,7 @@ class PeopleMaintenanceJobServiceDelegate {
                     } finally {
                         mActiveSignals.remove(params.getJobId());
                         if (!signal.isCanceled()) {
+                            Log.i(TAG, "Completed JobService job ID: " + params.getJobId());
                             mJobFinishedCallback.onJobFinished(params, false);
                         } else {
                             Log.w(

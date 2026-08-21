@@ -120,7 +120,12 @@ public final class PeopleModels {
                     continue;
                 }
                 if (cursor.isNull(valueIdx) || cursor.isNull(typeIdx)) {
-                    Log.e(TAG, "Required column is null in cursor row for Person, skipping.");
+                    Log.e(
+                            TAG,
+                            "Required column (selection value/type) is null in cursor row for"
+                                    + " Person in package "
+                                    + packageName
+                                    + ", skipping row.");
                     continue;
                 }
 
@@ -181,7 +186,12 @@ public final class PeopleModels {
                     continue;
                 }
                 if (cursor.isNull(valueIdx) || cursor.isNull(typeIdx)) {
-                    Log.e(TAG, "Required column is null in cursor row for Group, skipping.");
+                    Log.e(
+                            TAG,
+                            "Required column (selection value/type) is null in cursor row for Group"
+                                    + " in package "
+                                    + packageName
+                                    + ", skipping row.");
                     continue;
                 }
 
@@ -285,6 +295,7 @@ public final class PeopleModels {
             @NonNull Cursor cursor, @NonNull String[] requiredColumns) {
         for (String column : requiredColumns) {
             if (cursor.getColumnIndex(column) == -1) {
+                Log.e(TAG, "Missing required column in cursor: " + column);
                 throw new IllegalArgumentException("Missing required column: " + column);
             }
         }

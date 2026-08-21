@@ -62,13 +62,18 @@ public class PeopleDirectoryManager {
 
     /** Discovers people directories installed on the device and syncs them to the database. */
     public void discoverAndSyncDirectories() {
-        Log.d(TAG, "Starting People Directory discovery");
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "Starting People Directory discovery");
+        }
         List<ProviderInfo> peopleDirectories = discoverPeopleDirectories();
-        Log.d(
+        List<String> discoveredPackages =
+                peopleDirectories.stream().map(p -> p.packageName).toList();
+        Log.i(
                 TAG,
-                "Found "
+                "Discovered "
                         + peopleDirectories.size()
-                        + " People Directories. Adding to People Provider db.");
+                        + " People Directories: "
+                        + discoveredPackages);
         mPeopleDirectoryDao.replaceAllDirectories(peopleDirectories);
         synchronized (mLock) {
             mCache = null;
@@ -120,6 +125,9 @@ public class PeopleDirectoryManager {
                                         new ComponentName(provider.packageName, provider.name));
                 return property != null && property.getBoolean();
             } catch (PackageManager.NameNotFoundException e) {
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    Log.d(TAG, "Property not found for package: " + provider.packageName, e);
+                }
                 return false;
             }
         }

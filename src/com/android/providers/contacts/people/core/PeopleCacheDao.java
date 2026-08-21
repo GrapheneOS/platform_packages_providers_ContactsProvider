@@ -139,6 +139,17 @@ public class PeopleCacheDao {
             @NonNull List<PeopleModels.Person> persons,
             @NonNull List<QueryParam> queriedParams) {
         Map<QueryKey, Set<String>> queryMapping = extractPersonMapping(persons, queriedParams);
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Caching "
+                            + persons.size()
+                            + " persons for package "
+                            + packageName
+                            + ", mapped to "
+                            + queryMapping.size()
+                            + " query keys.");
+        }
         runInTransaction(
                 () -> {
                     Map<String, Long> lookupKeyToPersonId = new HashMap<>();
@@ -190,6 +201,17 @@ public class PeopleCacheDao {
             @NonNull List<PeopleModels.Group> groups,
             @NonNull List<QueryParam> queriedParams) {
         Map<QueryKey, Set<String>> queryMapping = extractGroupMapping(groups, queriedParams);
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Caching "
+                            + groups.size()
+                            + " groups for package "
+                            + packageName
+                            + ", mapped to "
+                            + queryMapping.size()
+                            + " query keys.");
+        }
         runInTransaction(
                 () -> {
                     long now = mTimeSource.get();
@@ -249,12 +271,27 @@ public class PeopleCacheDao {
                             null,
                             null)) {
                 if (cursor != null && !validateCacheResults(cursor, chunk)) {
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(
+                                TAG,
+                                "Cache miss (incomplete results) for persons query in package "
+                                        + packageName);
+                    }
                     return Optional.empty(); // Cache miss (incomplete results in cache view)
                 }
                 if (cursor != null) {
                     results.addAll(PeopleModels.cursorToPersons(cursor, packageName, authority));
                 }
             }
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Cache hit for persons query in package "
+                            + packageName
+                            + ": "
+                            + results.size()
+                            + " persons found.");
         }
         return Optional.of(results);
     }
@@ -297,12 +334,27 @@ public class PeopleCacheDao {
                             null,
                             null)) {
                 if (cursor != null && !validateCacheResults(cursor, chunk)) {
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(
+                                TAG,
+                                "Cache miss (incomplete results) for groups query in package "
+                                        + packageName);
+                    }
                     return Optional.empty(); // Cache miss
                 }
                 if (cursor != null) {
                     results.addAll(PeopleModels.cursorToGroups(cursor, packageName, authority));
                 }
             }
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Cache hit for groups query in package "
+                            + packageName
+                            + ": "
+                            + results.size()
+                            + " groups found.");
         }
         return Optional.of(results);
     }
@@ -413,6 +465,16 @@ public class PeopleCacheDao {
     @NeededForTesting
     public void evictPersons(
             @NonNull String packageName, @NonNull String type, @NonNull List<String> values) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Evicting "
+                            + values.size()
+                            + " persons for package "
+                            + packageName
+                            + " of type "
+                            + type);
+        }
         switch (type) {
             case Persons.Query.SELECTION_TYPE_LOOKUP_KEY ->
                     runInTransaction(
@@ -437,7 +499,7 @@ public class PeopleCacheDao {
                     Persons.Query.SELECTION_TYPE_GROUP_LOOKUP_KEY ->
                     runInTransaction(
                             () ->
-                                    mStmtHelper.deleteQueryEntries(
+                                     mStmtHelper.deleteQueryEntries(
                                             PersonQueryEntry.TABLE_NAME,
                                             PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME,
                                             PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
@@ -445,11 +507,7 @@ public class PeopleCacheDao {
                                             packageName,
                                             type,
                                             values));
-            default -> {
-                if (Log.isLoggable(TAG, Log.ERROR)) {
-                    Log.e(TAG, "Unsupported query type: " + type);
-                }
-            }
+            default -> Log.e(TAG, "Unsupported query type: " + type);
         }
     }
 
@@ -457,6 +515,16 @@ public class PeopleCacheDao {
     @NeededForTesting
     public void evictGroups(
             @NonNull String packageName, @NonNull String type, @NonNull List<String> values) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Evicting "
+                            + values.size()
+                            + " groups for package "
+                            + packageName
+                            + " of type "
+                            + type);
+        }
         switch (type) {
             case Groups.Query.SELECTION_TYPE_LOOKUP_KEY ->
                     runInTransaction(
@@ -476,38 +544,54 @@ public class PeopleCacheDao {
                                         type,
                                         values);
                             });
-            default -> {
-                if (Log.isLoggable(TAG, Log.ERROR)) {
-                    Log.e(TAG, "Unsupported group query type: " + type);
-                }
-            }
+            default -> Log.e(TAG, "Unsupported group query type: " + type);
         }
     }
 
     /** Deletes all cache entries (persons, groups, queries) that are older than the given TTL. */
     @NeededForTesting
     public void deleteOutdatedCache(long ttlMillis) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "Deleting outdated cache entries older than TTL ms: " + ttlMillis);
+        }
         runInTransaction(
                 () -> {
                     SQLiteDatabase db = mDbHelper.getWritableDatabase();
                     long cutoffTime = mTimeSource.get() - ttlMillis;
                     String[] selectionArgs = {String.valueOf(cutoffTime)};
-                    db.delete(
-                            PersonQueryEntry.TABLE_NAME,
-                            PersonQueryEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
-                            selectionArgs);
-                    db.delete(
-                            PersonEntry.TABLE_NAME,
-                            PersonEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
-                            selectionArgs);
-                    db.delete(
-                            GroupQueryEntry.TABLE_NAME,
-                            GroupQueryEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
-                            selectionArgs);
-                    db.delete(
-                            GroupEntry.TABLE_NAME,
-                            GroupEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
-                            selectionArgs);
+                    int deletedPersonQueries =
+                            db.delete(
+                                    PersonQueryEntry.TABLE_NAME,
+                                    PersonQueryEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
+                                    selectionArgs);
+                    int deletedPersons =
+                            db.delete(
+                                    PersonEntry.TABLE_NAME,
+                                    PersonEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
+                                    selectionArgs);
+                    int deletedGroupQueries =
+                            db.delete(
+                                    GroupQueryEntry.TABLE_NAME,
+                                    GroupQueryEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
+                                    selectionArgs);
+                    int deletedGroups =
+                            db.delete(
+                                    GroupEntry.TABLE_NAME,
+                                    GroupEntry.COLUMN_NAME_LAST_UPDATED + " < ?",
+                                    selectionArgs);
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(
+                                TAG,
+                                "Purged outdated cache entries: "
+                                        + deletedPersons
+                                        + " persons, "
+                                        + deletedPersonQueries
+                                        + " person queries, "
+                                        + deletedGroups
+                                        + " groups, "
+                                        + deletedGroupQueries
+                                        + " group queries.");
+                    }
                 });
     }
 

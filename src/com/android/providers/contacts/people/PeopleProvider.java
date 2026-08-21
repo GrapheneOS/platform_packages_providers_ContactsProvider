@@ -48,6 +48,8 @@ import com.android.providers.contacts.people.maintenance.PeopleMaintenanceJobAda
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
 import com.android.providers.contacts.util.NeededForTesting;
 
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.Objects;
@@ -152,6 +154,7 @@ public class PeopleProvider extends ContentProvider {
 
     @Override
     public void shutdown() {
+        Log.i(TAG, "PeopleProvider.shutdown called");
         super.shutdown();
         if (mDelegate != null) {
             mDelegate.shutdown();
@@ -178,6 +181,7 @@ public class PeopleProvider extends ContentProvider {
                 mDirectoryExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
+            Log.w(TAG, "Interrupted while awaiting executor shutdown", e);
             if (mQueryExecutor != null) mQueryExecutor.shutdownNow();
             if (mCancellationTimeoutExecutor != null) mCancellationTimeoutExecutor.shutdownNow();
             if (mDirectoryExecutor != null) mDirectoryExecutor.shutdownNow();
@@ -219,7 +223,7 @@ public class PeopleProvider extends ContentProvider {
             @Nullable CancellationSignal cancellationSignal) {
         String callingPackage = getCallingPackage();
         if (callingPackage == null) {
-            Log.e(TAG, "No calling package");
+            Log.e(TAG, "refresh() failed: cannot resolve calling package name");
             return false;
         }
         return mDelegate.refresh(callingPackage, uri, extras, cancellationSignal);
@@ -255,6 +259,13 @@ public class PeopleProvider extends ContentProvider {
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
         throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        if (mDelegate != null) {
+            mDelegate.dump(fd, writer, args);
+        }
     }
 
     @NonNull

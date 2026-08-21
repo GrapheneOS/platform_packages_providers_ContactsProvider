@@ -15,13 +15,14 @@
  */
 package com.android.providers.contacts.people.directory;
 
-import com.android.providers.contacts.util.NeededForTesting;
-import android.provider.PeopleContract;
-
 import android.content.Context;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.provider.BaseColumns;
+import android.provider.PeopleContract;
+import android.util.Log;
+
+import com.android.providers.contacts.util.NeededForTesting;
 
 /**
  * SQLiteOpenHelper for the People Directory database, which stores the directories that are
@@ -29,6 +30,7 @@ import android.provider.BaseColumns;
  */
 @NeededForTesting
 class PeopleDirectoryDbHelper extends SQLiteOpenHelper {
+    private static final String TAG = "PeopleDirectoryDbHelper";
 
     private static final int DATABASE_VERSION = 1;
 
@@ -61,12 +63,19 @@ class PeopleDirectoryDbHelper extends SQLiteOpenHelper {
 
     @Override
     public void onCreate(SQLiteDatabase db) {
+        Log.i(TAG, "Creating PeopleDirectory database tables.");
         db.execSQL(SQL_CREATE_DIRECTORIES_TABLE);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        Log.e(TAG, "onUpgrade called unexpectedly: " + oldVersion + " -> " + newVersion);
         // No upgrade logic is needed as this is the first version of the database.
-        onCreate(db);
+    }
+
+    @Override
+    public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        Log.e(TAG, "onDowngrade called unexpectedly: " + oldVersion + " -> " + newVersion);
+        // No downgrade logic is needed as this is the first version of the database.
     }
 }

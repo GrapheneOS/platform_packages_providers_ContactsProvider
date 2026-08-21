@@ -86,7 +86,10 @@ public class PeopleDirectoryQueryDispatcher {
             @NonNull Uri originalUri,
             @Nullable String[] originalProjection,
             @Nullable CancellationSignal cancellationSignal) {
-        if (queries.isEmpty()) return null;
+        if (queries.isEmpty()) {
+            Log.w(TAG, "dispatchQueries called with empty queries list");
+            return null;
+        }
 
         Uri notificationUri = mNotificationDependencyManager.generateNotificationUri();
         if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -101,7 +104,9 @@ public class PeopleDirectoryQueryDispatcher {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(
                         TAG,
-                        "Cache miss detected. Triggering targeted sync via maintenance"
+                        "Cache miss detected for "
+                                + partition.missQueries().size()
+                                + " queries. Triggering targeted sync via maintenance"
                                 + " orchestrator.");
             }
             MergedDirectoryQueries missTargets =
@@ -116,6 +121,13 @@ public class PeopleDirectoryQueryDispatcher {
 
         // 3. Convert results or return empty MatrixCursor fallback
         if (partition.cachedResults().isEmpty()) {
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                        TAG,
+                        "All queries resulted in cache misses; returning empty cursor with"
+                                + " notification URI: "
+                                + notificationUri);
+            }
             return createEmptyCursorWithNotification(
                     originalUri, originalProjection, notificationUri);
         }
@@ -126,7 +138,12 @@ public class PeopleDirectoryQueryDispatcher {
                 convertResultsToCursor(
                         partition.cachedResults(), originalProjection, notificationUri);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(TAG, "Set notification URI: " + notificationUri);
+            Log.d(
+                    TAG,
+                    "Returning cursor with "
+                            + (resultCursor != null ? resultCursor.getCount() : 0)
+                            + " rows and notification URI: "
+                            + notificationUri);
         }
         return resultCursor;
     }

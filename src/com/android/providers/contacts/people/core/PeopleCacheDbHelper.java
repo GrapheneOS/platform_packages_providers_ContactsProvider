@@ -21,6 +21,7 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.provider.BaseColumns;
 import android.provider.PeopleContract;
+import android.util.Log;
 
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.providers.contacts.util.NeededForTesting;
@@ -28,6 +29,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 /** Database helper for the caching layer of People Directory query results. */
 @NeededForTesting
 public class PeopleCacheDbHelper extends SQLiteOpenHelper {
+    private static final String TAG = "PeopleCacheDbHelper";
 
     public static final int DATABASE_VERSION = 4;
     public static final String DATABASE_NAME = "people_cache.db";
@@ -390,6 +392,7 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
     @Override
     public void onCreate(@NonNull SQLiteDatabase db) {
+        Log.i(TAG, "Creating PeopleCache database tables and views.");
         db.execSQL(SQL_CREATE_PERSONS_TABLE);
         db.execSQL(SQL_CREATE_GROUPS_TABLE);
         db.execSQL(SQL_CREATE_PERSON_QUERIES_TABLE);
@@ -401,6 +404,13 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(@NonNull SQLiteDatabase db, int oldVersion, int newVersion) {
+        Log.i(
+                TAG,
+                "Upgrading PeopleCache database from version "
+                        + oldVersion
+                        + " to "
+                        + newVersion
+                        + ", dropping all existing tables/views.");
         db.execSQL("DROP VIEW IF EXISTS " + PERSON_CACHE_VIEW_NAME);
         db.execSQL("DROP VIEW IF EXISTS " + GROUP_CACHE_VIEW_NAME);
         db.execSQL("DROP TABLE IF EXISTS " + PersonQueryResultEntry.TABLE_NAME);
@@ -409,5 +419,17 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
         db.execSQL("DROP TABLE IF EXISTS " + GroupEntry.TABLE_NAME);
         db.execSQL("DROP TABLE IF EXISTS " + PersonEntry.TABLE_NAME);
         onCreate(db);
+    }
+
+    @Override
+    public void onDowngrade(@NonNull SQLiteDatabase db, int oldVersion, int newVersion) {
+        Log.w(
+                TAG,
+                "Downgrading PeopleCache database from version "
+                        + oldVersion
+                        + " to "
+                        + newVersion
+                        + ", dropping all existing tables/views.");
+        onUpgrade(db, oldVersion, newVersion);
     }
 }
