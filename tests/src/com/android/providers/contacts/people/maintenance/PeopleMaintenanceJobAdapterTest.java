@@ -31,9 +31,12 @@ import android.os.CancellationSignal;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import android.provider.PeopleContract;
+
 import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
+import com.android.providers.contacts.people.core.QueryParam;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -160,7 +163,13 @@ public class PeopleMaintenanceJobAdapterTest {
     public void executeJob_targetedSyncJob_unconstrained_runsTargetedSync() {
         int jobId = PeopleJobScheduler.TARGET_UNCONSTRAINED_JOB_ID;
         DirectoryQuery query =
-                DirectoryQuery.of("com.example.app", PeopleProviderUriType.PERSON, List.of());
+                DirectoryQuery.of(
+                        "com.example.app",
+                        PeopleProviderUriType.PERSON,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                        "key")));
         JobWorkItem workItem = MaintenanceWork.queryWork(query);
         stubJobWithWork(jobId, workItem);
 
@@ -179,7 +188,13 @@ public class PeopleMaintenanceJobAdapterTest {
     public void executeJob_targetedSyncJob_idleCharging_runsTargetedSync() {
         int jobId = PeopleJobScheduler.TARGET_IDLE_CHARGING_JOB_ID;
         DirectoryQuery query =
-                DirectoryQuery.of("com.example.app", PeopleProviderUriType.PERSON, List.of());
+                DirectoryQuery.of(
+                        "com.example.app",
+                        PeopleProviderUriType.PERSON,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                        "key")));
         JobWorkItem workItem = MaintenanceWork.queryWork(query);
         stubJobWithWork(jobId, workItem);
 

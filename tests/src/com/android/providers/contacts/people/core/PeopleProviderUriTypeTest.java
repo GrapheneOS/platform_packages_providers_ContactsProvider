@@ -62,11 +62,33 @@ public class PeopleProviderUriTypeTest {
     }
 
     @Test
-    public void testMatchUri_withQueryParam() {
-        Uri uri =
-                Uri.parse(
-                        "content://com.android.people/persons?callingPackage=com.android.contacts");
-        assertThat(PeopleProviderUriType.matchUri(uri))
+    public void testToAndFromInternal() {
+        assertThat(PeopleProviderUriType.PERSON.toInternal())
+                .isEqualTo(android.provider.PeopleContractInternal.UriType.PERSON);
+        assertThat(
+                        PeopleProviderUriType.fromInternal(
+                                android.provider.PeopleContractInternal.UriType.PERSON))
                 .isEqualTo(PeopleProviderUriType.PERSON);
+
+        assertThat(PeopleProviderUriType.GROUP.toInternal())
+                .isEqualTo(android.provider.PeopleContractInternal.UriType.GROUP);
+        assertThat(
+                        PeopleProviderUriType.fromInternal(
+                                android.provider.PeopleContractInternal.UriType.GROUP))
+                .isEqualTo(PeopleProviderUriType.GROUP);
+
+        assertThat(PeopleProviderUriType.DIRECTORIES.toInternal())
+                .isEqualTo(android.provider.PeopleContractInternal.UriType.DIRECTORIES);
+        assertThat(
+                        PeopleProviderUriType.fromInternal(
+                                android.provider.PeopleContractInternal.UriType.DIRECTORIES))
+                .isEqualTo(PeopleProviderUriType.DIRECTORIES);
+    }
+
+    @Test
+    public void testDelegationMethods() {
+        assertThat(PeopleProviderUriType.PERSON.getProjection()).isNotEmpty();
+        assertThat(PeopleProviderUriType.PERSON.buildDirectoryUri("com.example.dir"))
+                .isEqualTo(Uri.parse("content://com.example.dir/persons"));
     }
 }

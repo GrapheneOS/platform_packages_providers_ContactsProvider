@@ -19,6 +19,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import android.os.Bundle;
 import android.provider.PeopleContract;
@@ -26,14 +27,13 @@ import android.provider.PeopleContract;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
-
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -41,22 +41,115 @@ public class QueryArgsUtilTest {
 
     private static final String PKG_1 = "pkg1";
     private static final String PKG_2 = "pkg2";
+    private static final Set<String> VALID_PACKAGES = Set.of(PKG_1, PKG_2);
 
-    private static final PeopleDirectoryInfo DIR_1 = new PeopleDirectoryInfo(1L, "auth1", PKG_1);
-    private static final PeopleDirectoryInfo DIR_2 = new PeopleDirectoryInfo(2L, "auth2", PKG_2);
+    private static boolean isPackageValid(String pkg) {
+        return VALID_PACKAGES.contains(pkg);
+    }
 
-    private static List<PeopleDirectoryInfo> directoryLookup(List<String> pkgs) {
-        List<PeopleDirectoryInfo> dirs = new ArrayList<>();
-        if (pkgs.contains(PKG_1)) dirs.add(DIR_1);
-        if (pkgs.contains(PKG_2)) dirs.add(DIR_2);
-        return dirs;
+    @Test
+    public void unpackQueryArgs_nullArgs_throwsException() {
+        assertThrows(IllegalArgumentException.class, () -> QueryArgsUtil.unpackQueryArgs(null));
+    }
+
+    @Test
+    public void unpackQueryArgs_emptyQueries_throwsException() {
+        Bundle args = new PeopleContract.Persons.Query.Builder().build();
+        assertThrows(IllegalArgumentException.class, () -> QueryArgsUtil.unpackQueryArgs(args));
+    }
+
+    @Test
+    public void unpackQueryArgs_missingPackage_throwsException() {
+        Bundle query = new Bundle();
+        query.putString(
+                PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY);
+        query.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"val1"});
+
+        Bundle args = new Bundle();
+        args.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(IllegalArgumentException.class, () -> QueryArgsUtil.unpackQueryArgs(args));
+    }
+
+    @Test
+    public void unpackQueryArgs_missingSelectionType_throwsException() {
+        Bundle query = new Bundle();
+        query.putString(PeopleContract.QUERY_ARG_PACKAGE, PKG_1);
+        query.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"val1"});
+
+        Bundle args = new Bundle();
+        args.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(IllegalArgumentException.class, () -> QueryArgsUtil.unpackQueryArgs(args));
+    }
+
+    @Test
+    public void unpackQueryArgs_missingSelectionValue_throwsException() {
+        Bundle query = new Bundle();
+        query.putString(PeopleContract.QUERY_ARG_PACKAGE, PKG_1);
+        query.putString(
+                PeopleContract.QUERY_ARG_SELECTION_TYPE,
+                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY);
+
+        Bundle args = new Bundle();
+        args.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(IllegalArgumentException.class, () -> QueryArgsUtil.unpackQueryArgs(args));
+    }
+
+    @Test
+    public void unpackQueryArgs_success_preservesOrder() {
+        Bundle args =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(PKG_2, List.of("key_pkg2"))
+                        .addLookupQuery(PKG_1, List.of("key_pkg1_a"))
+                        .addLookupQuery(PKG_1, List.of("key_pkg1_b"))
+                        .build();
+
+        Map<String, List<QueryParam>> result = QueryArgsUtil.unpackQueryArgs(args);
+
+        assertNotNull(result);
+        assertEquals(2, result.size());
+        List<String> keys = new ArrayList<>(result.keySet());
+        assertEquals(PKG_2, keys.get(0));
+        assertEquals(PKG_1, keys.get(1));
+        assertEquals(1, result.get(PKG_2).size());
+        assertEquals(2, result.get(PKG_1).size());
+    }
+
+    @Test
+    public void packQueryArgs_success_and_roundtrip() {
+        QueryParam param1 =
+                QueryParam.of(
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("key1"));
+        QueryParam param2 =
+                QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, List.of("12345"));
+
+        Map<String, List<QueryParam>> inputMap =
+                Map.of(
+                        PKG_1, List.of(param1),
+                        PKG_2, List.of(param2));
+
+        Bundle packed = QueryArgsUtil.packQueryArgs(inputMap);
+        assertNotNull(packed);
+
+        Map<String, List<QueryParam>> unpacked = QueryArgsUtil.unpackQueryArgs(packed);
+        assertEquals(2, unpacked.size());
+        assertEquals(1, unpacked.get(PKG_1).size());
+        assertEquals(param1, unpacked.get(PKG_1).get(0));
+        assertEquals(1, unpacked.get(PKG_2).size());
+        assertEquals(param2, unpacked.get(PKG_2).get(0));
     }
 
     @Test
     public void extractDirectoryQueries_nullArgs() {
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        null, PeopleProviderUriType.PERSON, pkgs -> Collections.emptyList());
+                        null, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
         assertNull(result);
     }
 
@@ -66,7 +159,7 @@ public class QueryArgsUtilTest {
 
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, pkgs -> Collections.emptyList());
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
         assertNull(result);
     }
 
@@ -80,7 +173,7 @@ public class QueryArgsUtilTest {
 
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
 
         assertNotNull(result);
         assertEquals(2, result.size());
@@ -100,7 +193,7 @@ public class QueryArgsUtilTest {
 
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
 
         assertNotNull(result);
         assertEquals(2, result.size());
@@ -120,7 +213,7 @@ public class QueryArgsUtilTest {
 
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
 
         assertNotNull(result);
         assertEquals(2, result.size());
@@ -145,7 +238,7 @@ public class QueryArgsUtilTest {
 
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::directoryLookup);
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
 
         assertNotNull(result);
         assertEquals(2, result.size());
@@ -163,51 +256,72 @@ public class QueryArgsUtilTest {
 
         List<DirectoryQuery> result =
                 QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, pkgs -> Collections.emptyList());
+                        args, PeopleProviderUriType.PERSON, pkg -> false);
 
         assertNull(result);
     }
 
     @Test
-    public void extractSingleQueryTargetPackage_emptyQueries_throwsException() {
-        Bundle args = new PeopleContract.Persons.Query.Builder().build();
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> QueryArgsUtil.extractSingleQueryTargetPackage(args));
+    public void extractSingleDirectoryQuery_nullArgs() {
+        DirectoryQuery query =
+                QueryArgsUtil.extractSingleDirectoryQuery(
+                        null, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
+        assertNull(query);
     }
 
     @Test
-    public void extractSingleQueryTargetPackage_multipleQueries_throwsException() {
+    public void extractSingleDirectoryQuery_multipleQueries_returnsNull() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
                         .addLookupQuery(PKG_2, List.of("key_pkg2"))
                         .build();
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> QueryArgsUtil.extractSingleQueryTargetPackage(args));
+        DirectoryQuery query =
+                QueryArgsUtil.extractSingleDirectoryQuery(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
+        assertNull(query);
     }
 
     @Test
-    public void extractSingleQueryTargetPackage_missingPackage_throwsException() {
-        // Put empty query without package name
-        Bundle query = new Bundle();
-        Bundle args = new Bundle();
-        args.putParcelableArrayList(
-                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
-
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> QueryArgsUtil.extractSingleQueryTargetPackage(args));
+    public void extractSingleDirectoryQuery_invalidPackage_returnsNull() {
+        Bundle args =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery("invalid_pkg", List.of("key_invalid"))
+                        .build();
+        DirectoryQuery query =
+                QueryArgsUtil.extractSingleDirectoryQuery(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
+        assertNull(query);
     }
 
     @Test
-    public void extractSingleQueryTargetPackage_success() {
+    public void extractSingleDirectoryQuery_success() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
                         .build();
-        String result = QueryArgsUtil.extractSingleQueryTargetPackage(args);
-        assertEquals(PKG_1, result);
+        DirectoryQuery query =
+                QueryArgsUtil.extractSingleDirectoryQuery(
+                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
+        assertNotNull(query);
+        assertEquals(PKG_1, query.getPackageName());
+        assertEquals(PeopleProviderUriType.PERSON, query.uriType());
+        assertEquals(1, query.queryParams().size());
+    }
+
+    @Test
+    public void debugString_nullArgs() {
+        assertEquals("null", QueryArgsUtil.debugString(null));
+    }
+
+    @Test
+    public void debugString_validArgs() {
+        Bundle args =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(PKG_1, List.of("key_pkg1"))
+                        .build();
+        String debugStr = QueryArgsUtil.debugString(args);
+        assertTrue(debugStr.contains(PKG_1));
+        assertTrue(debugStr.contains("key_pkg1"));
     }
 }

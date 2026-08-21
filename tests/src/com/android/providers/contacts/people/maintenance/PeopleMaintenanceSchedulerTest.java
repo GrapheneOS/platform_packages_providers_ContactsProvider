@@ -35,6 +35,7 @@ import android.util.Log;
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
+import android.provider.PeopleContract;
 import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.MergedDirectoryQueries;
@@ -164,7 +165,8 @@ public class PeopleMaintenanceSchedulerTest {
 
     @Test
     public void enqueueTargetRefresh_enqueued() {
-        List<QueryParam> params = createQueryParams("lookup", "key1");
+        List<QueryParam> params =
+                createQueryParams(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key1");
         DirectoryQuery query = DirectoryQuery.of("pkg", PeopleProviderUriType.PERSON, params);
         MergedDirectoryQueries targets = mergedQueriesOf(query);
 
@@ -186,10 +188,12 @@ public class PeopleMaintenanceSchedulerTest {
 
     @Test
     public void enqueueTargetRefresh_multiple_merged() {
-        List<QueryParam> params1 = createQueryParams("lookup", "key1");
+        List<QueryParam> params1 =
+                createQueryParams(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key1");
         DirectoryQuery query1 = DirectoryQuery.of("pkg1", PeopleProviderUriType.PERSON, params1);
         MergedDirectoryQueries targets1 = mergedQueriesOf(query1);
-        List<QueryParam> params2 = createQueryParams("lookup", "key2");
+        List<QueryParam> params2 =
+                createQueryParams(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key2");
         DirectoryQuery query2 = DirectoryQuery.of("pkg2", PeopleProviderUriType.PERSON, params2);
         MergedDirectoryQueries targets2 = mergedQueriesOf(query2);
 
@@ -216,7 +220,8 @@ public class PeopleMaintenanceSchedulerTest {
 
     @Test
     public void enqueueTargetRefresh_idleCharging() {
-        List<QueryParam> params = createQueryParams("lookup", "key1");
+        List<QueryParam> params =
+                createQueryParams(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key1");
         DirectoryQuery query = DirectoryQuery.of("pkg", PeopleProviderUriType.PERSON, params);
         MergedDirectoryQueries targets = mergedQueriesOf(query);
 
