@@ -226,36 +226,23 @@ public class PeopleProviderDelegate {
             if (type == PeopleProviderUriType.DIRECTORIES) {
                 return mDirectoryManager.queryDirectoriesTable(canAccess, projection);
             }
+
+            Predicate<String> isPackageValid =
+                    targetPackage -> {
+                        boolean isDir =
+                                mDirectoryManager.getDirectoryInfoByPackageName(targetPackage)
+                                        != null;
+                        boolean isVisible = canAccess.test(targetPackage);
+                        if (!isVisible) {
+                            Log.w(TAG, "Filtering out invisible target package: " + targetPackage);
+                        }
+                        return isDir && isVisible;
+                    };
             List<DirectoryQuery> directoryQueries =
-                    QueryArgsUtil.extractDirectoryQueries(
-                            queryArgs, type, mDirectoryManager::getDirectoryInfosByPackageNames);
+                    QueryArgsUtil.extractDirectoryQueries(queryArgs, type, isPackageValid);
 
             if (directoryQueries == null || directoryQueries.isEmpty()) {
                 Log.w(TAG, "No matching directories or queries");
-                String[] actualProjection = projection;
-                if (actualProjection == null) {
-                    actualProjection = type.getProjection();
-                }
-                return new MatrixCursor(actualProjection);
-            }
-
-            directoryQueries =
-                    directoryQueries.stream()
-                            .filter(
-                                    query -> {
-                                        boolean visible = canAccess.test(query.getPackageName());
-                                        if (!visible) {
-                                            Log.w(
-                                                    TAG,
-                                                    "Filtering out invisible target package: "
-                                                            + query.getPackageName());
-                                        }
-                                        return visible;
-                                    })
-                            .toList();
-
-            if (directoryQueries.isEmpty()) {
-                Log.w(TAG, "No visible matching directories or queries");
                 String[] actualProjection = projection;
                 if (actualProjection == null) {
                     actualProjection = type.getProjection();
@@ -317,8 +304,13 @@ public class PeopleProviderDelegate {
                 Log.e(TAG, "Unsupported directory URI: " + directoryUri);
                 return false;
             }
-            List<QueryParam> params = QueryArgsUtil.unpackQueries(extras);
-            DirectoryQuery query = DirectoryQuery.of(callingPackage, uriType, params);
+            DirectoryQuery query =
+                    QueryArgsUtil.extractSingleDirectoryQuery(
+                            extras, uriType, callingPackage::equals);
+            if (query == null) {
+                Log.e(TAG, "Invalid directory query in refresh extras");
+                return false;
+            }
             mOrchestrator.requestTargetedSync(
                     query,
                     /* isTriggeredByNewCallLog= */ false,
@@ -358,15 +350,18 @@ public class PeopleProviderDelegate {
             Log.w(TAG, "call() failed: query arguments bundle is null");
             throw new IllegalArgumentException("Query arguments bundle cannot be null");
         }
-        // TODO (b/461859503): do more checks on query args: number of selection values, etc.
-        // Some query arg utility functions should be moved to PeopleContract.
-        String targetPackage;
-        try {
-            targetPackage = QueryArgsUtil.extractSingleQueryTargetPackage(queryArgs);
-        } catch (IllegalArgumentException e) {
+        DirectoryQuery directoryQuery =
+                QueryArgsUtil.extractSingleDirectoryQuery(
+                        queryArgs, PeopleProviderUriType.PERSON, pkg -> true);
+        if (directoryQuery == null) {
+            IllegalArgumentException e =
+                    new IllegalArgumentException(
+                            "Query request lists cannot be empty and must contain exactly one"
+                                    + " subquery");
             Log.w(TAG, "call() failed: failed to extract target package from query args", e);
             throw e;
         }
+        String targetPackage = directoryQuery.getPackageName();
 
         // Enforce package visibility
         boolean isInvalidTarget = false;

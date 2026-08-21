@@ -36,6 +36,7 @@ import com.android.providers.contacts.people.core.QueryParam;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -352,7 +353,10 @@ class MaintenanceWork {
                 new Intent()
                         .putExtra(EXTRA_PKG, query.getPackageName())
                         .putExtra(EXTRA_URI_TYPE, query.uriType().name())
-                        .putExtra(EXTRA_QUERY_ARGS, QueryArgsUtil.packQueries(query.queryParams()));
+                        .putExtra(
+                                EXTRA_QUERY_ARGS,
+                                QueryArgsUtil.packQueryArgs(
+                                        Map.of(query.getPackageName(), query.queryParams())));
         return new JobWorkItem(intent);
     }
 
@@ -375,7 +379,6 @@ class MaintenanceWork {
             return null;
         }
         PeopleProviderUriType uriType = PeopleProviderUriType.valueOf(uriTypeName);
-        List<QueryParam> params = QueryArgsUtil.unpackQueries(queryArgs);
-        return DirectoryQuery.of(pkg, uriType, params);
+        return QueryArgsUtil.extractSingleDirectoryQuery(queryArgs, uriType, pkg::equals);
     }
 }

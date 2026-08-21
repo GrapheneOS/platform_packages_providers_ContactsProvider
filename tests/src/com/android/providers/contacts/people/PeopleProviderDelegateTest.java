@@ -690,6 +690,7 @@ public class PeopleProviderDelegateTest {
         extras.putParcelable(PeopleContract.QUERY_ARG_DEPENDENCY_URI, dependencyUri);
 
         Bundle queryBundle = new Bundle();
+        queryBundle.putString(PeopleContract.QUERY_ARG_PACKAGE, TEST_PACKAGE_1);
         queryBundle.putString(
                 PeopleContract.QUERY_ARG_SELECTION_TYPE,
                 PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY);
@@ -1335,7 +1336,9 @@ public class PeopleProviderDelegateTest {
         if (uriType == null) return;
         List<DirectoryQuery> queries =
                 QueryArgsUtil.extractDirectoryQueries(
-                        queryArgs, uriType, mDirectoryManager::getDirectoryInfosByPackageNames);
+                        queryArgs,
+                        uriType,
+                        pkg -> mDirectoryManager.getDirectoryInfoByPackageName(pkg) != null);
         if (queries == null) return;
         for (DirectoryQuery query : queries) {
             try {

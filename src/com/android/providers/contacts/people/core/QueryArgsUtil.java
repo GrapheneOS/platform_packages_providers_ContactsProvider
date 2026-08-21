@@ -19,18 +19,19 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.os.Bundle;
 import android.provider.PeopleContract;
+import android.provider.PeopleContractInternal.SubQuery;
+import android.provider.PeopleContractInternal.UriType;
 
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Utility class for operations related to the `queryArgs` Bundle that People Provider receives from
@@ -45,101 +46,108 @@ public final class QueryArgsUtil {
     private QueryArgsUtil() {}
 
     /**
-     * Processes the top-level queryArgs and matches them with available directories. Returns a list
-     * of DirectoryQuery objects respecting the original package order. Returns null if the
-     * {@code queryArgs} is invalid (including cases of no queries found or no directories match,
-     * therefore empty list would not be returned).
+     * Unpacks a {@code queryArgs} Bundle into a map from target package name to its list of {@link
+     * QueryParam}s by leveraging {@link SubQuery#fromQueryArgsBundle}. Preserves the original order
+     * of packages in the Bundle.
+     *
+     * @param queryArgs The Bundle containing the query arguments.
+     * @return Map of package name to list of query parameters.
+     * @throws IllegalArgumentException if {@code queryArgs} is null or contains invalid subqueries.
+     */
+    @NeededForTesting
+    @NonNull
+    public static Map<String, List<QueryParam>> unpackQueryArgs(@NonNull Bundle queryArgs) {
+        List<SubQuery> subQueries = SubQuery.fromQueryArgsBundle(queryArgs, UriType.PERSON);
+        return subQueriesToMap(subQueries);
+    }
+
+    /**
+     * Packs a map of package names to lists of {@link QueryParam}s into a {@code queryArgs} Bundle
+     * using {@link SubQuery#toQueryArgsBundle}.
+     *
+     * @param queryParamsByPkg Map of package name to list of query parameters.
+     * @return A {@code queryArgs} Bundle containing sub-queries.
+     */
+    @NeededForTesting
+    @NonNull
+    public static Bundle packQueryArgs(@NonNull Map<String, List<QueryParam>> queryParamsByPkg) {
+        Objects.requireNonNull(queryParamsByPkg, "queryParamsByPkg cannot be null");
+        List<SubQuery> subQueries = new ArrayList<>();
+        for (Map.Entry<String, List<QueryParam>> entry : queryParamsByPkg.entrySet()) {
+            String pkg = entry.getKey();
+            List<QueryParam> params = entry.getValue();
+            if (pkg == null || params == null) {
+                continue;
+            }
+            for (QueryParam param : params) {
+                if (param != null) {
+                    subQueries.add(new SubQuery(pkg, param.type(), List.copyOf(param.values())));
+                }
+            }
+        }
+        return SubQuery.toQueryArgsBundle(subQueries);
+    }
+
+    /**
+     * Processes {@code queryArgs} and returns a list of {@link DirectoryQuery} objects for packages
+     * satisfying {@code isPackageValid}. Returns {@code null} if {@code queryArgs} is invalid or no
+     * package satisfies {@code isPackageValid}.
+     *
+     * @param queryArgs The Bundle containing the query arguments.
+     * @param uriType The URI type to validate query selection parameters against.
+     * @param isPackageValid Predicate to filter target directory packages.
+     * @return List of matching directory queries, or null if queryArgs is invalid or no targets
+     *     match.
      */
     @NeededForTesting
     @Nullable
     public static List<DirectoryQuery> extractDirectoryQueries(
             @Nullable Bundle queryArgs,
             @NonNull PeopleProviderUriType uriType,
-            @NonNull Function<List<String>, List<PeopleDirectoryInfo>> directoryLookup) {
-
-        List<Bundle> queries = extractQueries(queryArgs);
-        if (queries == null || queries.isEmpty()) {
+            @NonNull Predicate<String> isPackageValid) {
+        if (queryArgs == null || uriType == null || isPackageValid == null) {
             return null;
         }
 
-        // Group query parameters by package name, preserving package insertion order
-        Map<String, List<QueryParam>> groupedParamsByPkg = new LinkedHashMap<>();
-        for (Bundle b : queries) {
-            if (b == null) continue;
-            String pkg = b.getString(PeopleContract.QUERY_ARG_PACKAGE);
-            String type = b.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE);
-            String[] values = b.getStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE);
-            if (pkg != null && type != null && values != null) {
-                groupedParamsByPkg
-                        .computeIfAbsent(pkg, k -> new ArrayList<>())
-                        .add(QueryParam.of(type, Arrays.asList(values)));
-            }
-        }
-
-        if (groupedParamsByPkg.isEmpty()) {
+        List<SubQuery> subQueries;
+        try {
+            subQueries = SubQuery.fromQueryArgsBundle(queryArgs, uriType.toInternal());
+        } catch (IllegalArgumentException e) {
             return null;
         }
 
-        List<String> packageNames = new ArrayList<>(groupedParamsByPkg.keySet());
-        List<PeopleDirectoryInfo> matchedDirs = directoryLookup.apply(packageNames);
-
-        if (matchedDirs == null || matchedDirs.isEmpty()) {
-            return null;
-        }
-
-        // Group matched dirs by package for quick lookup (1:1 mapping)
-        Map<String, PeopleDirectoryInfo> dirsByPkg = new HashMap<>();
-        for (PeopleDirectoryInfo dir : matchedDirs) {
-            dirsByPkg.put(dir.packageName(), dir);
-        }
-
+        Map<String, List<QueryParam>> queryParamsByPkg = subQueriesToMap(subQueries);
         List<DirectoryQuery> result = new ArrayList<>();
-
-        // Iterate in the order of packages in groupedParamsByPkg (original order)
-        for (Map.Entry<String, List<QueryParam>> entry : groupedParamsByPkg.entrySet()) {
+        for (Map.Entry<String, List<QueryParam>> entry : queryParamsByPkg.entrySet()) {
             String pkg = entry.getKey();
-            List<QueryParam> params = entry.getValue();
-
-            PeopleDirectoryInfo dir = dirsByPkg.get(pkg);
-            if (dir != null && !params.isEmpty()) {
-                result.add(DirectoryQuery.of(pkg, uriType, params));
+            if (isPackageValid.test(pkg)) {
+                result.add(DirectoryQuery.of(pkg, uriType, entry.getValue()));
             }
         }
-
         return result.isEmpty() ? null : result;
     }
 
     /**
-     * Extracts the unique target package name from a `queryArgs` Bundle that is expected to contain
-     * exactly one subquery request.
+     * Extracts a single {@link DirectoryQuery} from {@code queryArgs} if it contains queries
+     * targeting exactly one package and that package satisfies {@code isPackageValid}.
      *
      * @param queryArgs The Bundle containing the query arguments.
-     * @return The resolved target directory package name.
-     * @throws IllegalArgumentException if the validation checks fail (e.g., if queryArgs contains
-     *     more or less than one subquery, or if the target package is missing).
+     * @param uriType The URI type to validate query selection parameters against.
+     * @param isPackageValid Predicate to filter target directory packages.
+     * @return The single directory query, or null if queryArgs is invalid or produces not exactly 1
+     *     query.
      */
     @NeededForTesting
-    @NonNull
-    public static String extractSingleQueryTargetPackage(@NonNull Bundle queryArgs) {
-        Objects.requireNonNull(queryArgs, "Query arguments bundle cannot be null");
-        List<Bundle> queries = extractQueries(queryArgs);
-        if (queries == null || queries.size() != 1) {
-            throw new IllegalArgumentException(
-                    "Query request lists cannot be empty and must contain exactly one subquery");
-        }
-
-        Bundle firstQuery = queries.get(0);
-        String targetPackage = firstQuery.getString(PeopleContract.QUERY_ARG_PACKAGE);
-        if (targetPackage == null || targetPackage.isEmpty()) {
-            throw new IllegalArgumentException("Target package name missing in query arguments");
-        }
-        return targetPackage;
-    }
-
     @Nullable
-    private static List<Bundle> extractQueries(@Nullable Bundle queryArgs) {
-        if (queryArgs == null) return null;
-        return queryArgs.getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class);
+    public static DirectoryQuery extractSingleDirectoryQuery(
+            @Nullable Bundle queryArgs,
+            @NonNull PeopleProviderUriType uriType,
+            @NonNull Predicate<String> isPackageValid) {
+        List<DirectoryQuery> queries = extractDirectoryQueries(queryArgs, uriType, isPackageValid);
+        if (queries == null || queries.size() != 1) {
+            return null;
+        }
+        return queries.get(0);
     }
 
     /**
@@ -152,93 +160,32 @@ public final class QueryArgsUtil {
         if (queryArgs == null) {
             return "null";
         }
-        List<Bundle> queries = extractQueries(queryArgs);
+        List<Bundle> queries =
+                queryArgs.getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class);
         if (queries == null || queries.isEmpty()) {
             return "Bundle({queries: []})";
         }
 
-        StringBuilder sb = new StringBuilder("Bundle({queries: [");
-        for (int i = 0; i < queries.size(); i++) {
-            Bundle q = queries.get(i);
-            sb.append("{package: \"")
-                    .append(q.getString(PeopleContract.QUERY_ARG_PACKAGE))
-                    .append("\", ");
-            sb.append("type: \"")
-                    .append(q.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE))
-                    .append("\", ");
-            sb.append("values: ")
-                    .append(
-                            Arrays.toString(
-                                    q.getStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE)))
-                    .append("}");
-            if (i < queries.size() - 1) {
-                sb.append(", ");
-            }
+        return queries.stream()
+                .filter(Objects::nonNull)
+                .map(
+                        q ->
+                                String.format(
+                                        "{package: \"%s\", type: \"%s\", values: %s}",
+                                        q.getString(PeopleContract.QUERY_ARG_PACKAGE),
+                                        q.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE),
+                                        Arrays.toString(
+                                                q.getStringArray(
+                                                        PeopleContract.QUERY_ARG_SELECTION_VALUE))))
+                .collect(Collectors.joining(", ", "Bundle({queries: [", "]})"));
+    }
+
+    private static Map<String, List<QueryParam>> subQueriesToMap(List<SubQuery> subQueries) {
+        Map<String, List<QueryParam>> map = new LinkedHashMap<>();
+        for (SubQuery sq : subQueries) {
+            map.computeIfAbsent(sq.packageName(), k -> new ArrayList<>())
+                    .add(QueryParam.of(sq.selectionType(), sq.selectionValues()));
         }
-        sb.append("]})");
-        return sb.toString();
-    }
-
-    /** Returns a debug string representation of a DirectoryQuery. */
-    @NeededForTesting
-    @NonNull
-    public static String debugString(@Nullable DirectoryQuery query) {
-        if (query == null) return "null";
-        return "DirectoryQuery(package="
-                + query.getPackageName()
-                + ", uriType="
-                + query.uriType()
-                + ", params="
-                + query.queryParams()
-                + ")";
-    }
-
-    /** Returns a debug string representation of a list of DirectoryQueries. */
-    @NeededForTesting
-    @NonNull
-    public static String debugString(@Nullable List<DirectoryQuery> queries) {
-        if (queries == null) return "null";
-        return queries.stream().map(QueryArgsUtil::debugString).toList().toString();
-    }
-
-    /** Unpacks a queryArgs Bundle into a list of QueryParam records. */
-    @NeededForTesting
-    @NonNull
-    public static List<QueryParam> unpackQueries(@Nullable Bundle queryArgs) {
-        List<QueryParam> result = new ArrayList<>();
-        if (queryArgs == null) return result;
-        ArrayList<Bundle> queries =
-                queryArgs.getParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, Bundle.class);
-        if (queries == null) return result;
-
-        for (Bundle queryBundle : queries) {
-            if (queryBundle == null) {
-                continue;
-            }
-            String type = queryBundle.getString(PeopleContract.QUERY_ARG_SELECTION_TYPE);
-            String[] values = queryBundle.getStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE);
-            if (type != null && values != null) {
-                result.add(QueryParam.of(type, Arrays.asList(values)));
-            }
-        }
-        return result;
-    }
-
-    /** Packs a list of QueryParam records into a queryArgs Bundle. */
-    @NeededForTesting
-    @NonNull
-    public static Bundle packQueries(@NonNull List<QueryParam> params) {
-        ArrayList<Bundle> queryList = new ArrayList<>(params.size());
-        for (QueryParam param : params) {
-            Bundle b = new Bundle();
-            b.putString(PeopleContract.QUERY_ARG_SELECTION_TYPE, param.type());
-            b.putStringArray(
-                    PeopleContract.QUERY_ARG_SELECTION_VALUE,
-                    param.values().toArray(new String[0]));
-            queryList.add(b);
-        }
-        Bundle queryArgs = new Bundle();
-        queryArgs.putParcelableArrayList(PeopleContract.QUERY_ARG_QUERIES, queryList);
-        return queryArgs;
+        return map;
     }
 }

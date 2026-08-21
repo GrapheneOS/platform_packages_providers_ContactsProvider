@@ -23,6 +23,7 @@ import android.database.sqlite.SQLiteDatabase;
 import android.provider.PeopleContract;
 import android.provider.PeopleContract.Groups;
 import android.provider.PeopleContract.Persons;
+import android.provider.PeopleContractInternal.UriType;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.PeopleCacheDbHelper.GroupEntry;
@@ -707,18 +708,11 @@ public class PeopleCacheDao {
     }
 
     private boolean isValidPersonQueryType(String type) {
-        return switch (type) {
-            case Persons.Query.SELECTION_TYPE_PHONE,
-                    Persons.Query.SELECTION_TYPE_EMAIL,
-                    Persons.Query.SELECTION_TYPE_GROUP_LOOKUP_KEY,
-                    Persons.Query.SELECTION_TYPE_LOOKUP_KEY ->
-                    true;
-            case null, default -> false;
-        };
+        return UriType.PERSON.isValidSelectionType(type);
     }
 
     private boolean isValidGroupQueryType(String type) {
-        return Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(type);
+        return UriType.GROUP.isValidSelectionType(type);
     }
 
     /** Closes the database helper and statement helper. */

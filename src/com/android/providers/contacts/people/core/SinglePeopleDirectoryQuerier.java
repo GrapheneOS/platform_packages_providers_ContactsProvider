@@ -35,6 +35,7 @@ import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Handles querying a single People Directory, fulfilling the contract defined by PeopleContract.
@@ -127,7 +128,8 @@ public class SinglePeopleDirectoryQuerier {
                                             PeopleContract.Persons.Query
                                                     .SELECTION_TYPE_GROUP_LOOKUP_KEY,
                                             PeopleContract.Persons.Query
-                                                    .SELECTION_TYPE_LOOKUP_KEY -> true;
+                                                    .SELECTION_TYPE_LOOKUP_KEY ->
+                                            true;
                                     default -> false;
                                 };
                         case GROUP ->
@@ -149,11 +151,13 @@ public class SinglePeopleDirectoryQuerier {
             @NonNull List<QueryParam> params) {
         return switch (uriType) {
             case PERSON ->
-                    mCacheDao.getPersonsFromCache(packageName, authority, params)
+                    mCacheDao
+                            .getPersonsFromCache(packageName, authority, params)
                             .map(PersonQueryResult::new)
                             .orElse(null);
             case GROUP ->
-                    mCacheDao.getGroupsFromCache(packageName, authority, params)
+                    mCacheDao
+                            .getGroupsFromCache(packageName, authority, params)
                             .map(GroupQueryResult::new)
                             .orElse(null);
             default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
@@ -180,7 +184,7 @@ public class SinglePeopleDirectoryQuerier {
             @Nullable CancellationSignal cancellationSignal) {
         String packageName = query.getPackageName();
         Uri directoryUri = query.buildDirectoryUri(authority);
-        Bundle queryArgs = QueryArgsUtil.packQueries(query.queryParams());
+        Bundle queryArgs = QueryArgsUtil.packQueryArgs(Map.of(packageName, query.queryParams()));
         PeopleProviderUriType uriType = query.uriType();
 
         if (Log.isLoggable(TAG, Log.DEBUG)) {

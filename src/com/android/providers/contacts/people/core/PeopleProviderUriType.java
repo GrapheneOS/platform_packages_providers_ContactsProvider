@@ -18,23 +18,41 @@ package com.android.providers.contacts.people.core;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.net.Uri;
-import android.provider.PeopleContract;
+import android.provider.PeopleContractInternal.UriType;
 
 /** Enum representing the supported URI types and their default projections. */
+// TODO: b/538178397 - consider replacing this enum with the internal UriType directly.
 public enum PeopleProviderUriType {
-    PERSON(PeopleModels.PERSON_PROJECTION),
-    GROUP(PeopleModels.GROUP_PROJECTION),
-    DIRECTORIES(PeopleModels.DIRECTORY_PROJECTION);
+    PERSON(UriType.PERSON),
+    GROUP(UriType.GROUP),
+    DIRECTORIES(UriType.DIRECTORIES);
 
-    private final String[] projection;
+    private final UriType mUriType;
 
-    PeopleProviderUriType(String[] projection) {
-        this.projection = projection;
+    PeopleProviderUriType(@NonNull UriType uriType) {
+        this.mUriType = uriType;
     }
 
+    /** Returns the underlying {@link UriType}. */
+    @NonNull
+    public UriType toInternal() {
+        return mUriType;
+    }
+
+    /** Converts a {@link UriType} to {@link PeopleProviderUriType}. */
+    @NonNull
+    public static PeopleProviderUriType fromInternal(@NonNull UriType uriType) {
+        return switch (uriType) {
+            case UriType.PERSON -> PERSON;
+            case UriType.GROUP -> GROUP;
+            case UriType.DIRECTORIES -> DIRECTORIES;
+        };
+    }
+
+    /** Returns the default projection columns. */
     @NonNull
     public String[] getProjection() {
-        return projection;
+        return mUriType.getProjection();
     }
 
     /**
@@ -45,15 +63,8 @@ public enum PeopleProviderUriType {
      */
     @Nullable
     public static PeopleProviderUriType matchUri(@NonNull Uri uri) {
-        String path = uri.getPath();
-        if (path == null) return null;
-
-        return switch (path) {
-            case "/persons", "/persons/" -> PERSON;
-            case "/groups", "/groups/" -> GROUP;
-            case "/directories", "/directories/" -> DIRECTORIES;
-            default -> null;
-        };
+        UriType type = UriType.matchUri(uri);
+        return type == null ? null : fromInternal(type);
     }
 
     /**
@@ -65,14 +76,6 @@ public enum PeopleProviderUriType {
      */
     @NonNull
     public Uri buildDirectoryUri(@NonNull String authority) {
-        return switch (this) {
-            case PERSON ->
-                    PeopleContract.Persons.CONTENT_URI.buildUpon().authority(authority).build();
-            case GROUP ->
-                    PeopleContract.Groups.CONTENT_URI.buildUpon().authority(authority).build();
-            case DIRECTORIES ->
-                    throw new IllegalStateException(
-                            "Cannot build directory URI for DIRECTORIES type");
-        };
+        return mUriType.buildDirectoryUri(authority);
     }
 }
