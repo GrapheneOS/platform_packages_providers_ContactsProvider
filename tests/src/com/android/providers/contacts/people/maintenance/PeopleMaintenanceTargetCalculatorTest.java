@@ -131,11 +131,8 @@ public class PeopleMaintenanceTargetCalculatorTest {
         assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
                         personQuery(
-                                "pkg1",
-                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                "person_key_1"),
-                        groupQuery(
-                                "pkg1", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "group_key_1"),
+                                "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "person_key_1"),
+                        groupQuery("pkg1", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "group_key_1"),
                         personQuery("pkg1", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"),
                         personQuery("pkg2", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"));
     }
@@ -145,16 +142,32 @@ public class PeopleMaintenanceTargetCalculatorTest {
         stubCallLogs(
                 new LookupItem(LookupType.PERSON, "key_pkg1", "pkg1"),
                 new LookupItem(LookupType.PERSON, "key_pkg2", "pkg2"));
-        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                        any(), any(), any(), anyLong()))
-                .thenAnswer(invocation -> invocation.getArgument(2));
+
+        MergedDirectoryQueries targets = mCalculator.calculateMissingForDirectory("pkg1", null);
+
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
+                .containsExactly(
+                        personQuery("pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key_pkg1"));
+    }
+
+    @Test
+    public void calculateMissingForDirectory_includesAllRecordsIncludingUnexpired() {
+        stubCallLogs(
+                new LookupItem(LookupType.PERSON, "person_key_1", "pkg1"),
+                new LookupItem(LookupType.GROUP, "group_key_1", "pkg1"));
+        stubPhones("1234567890");
+        stubEmails("email@example.com");
 
         MergedDirectoryQueries targets = mCalculator.calculateMissingForDirectory("pkg1", null);
 
         assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
                         personQuery(
-                                "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "key_pkg1"));
+                                "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "person_key_1"),
+                        groupQuery("pkg1", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "group_key_1"),
+                        personQuery("pkg1", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"),
+                        personQuery(
+                                "pkg1", Persons.Query.SELECTION_TYPE_EMAIL, "email@example.com"));
     }
 
     @Test
@@ -176,13 +189,8 @@ public class PeopleMaintenanceTargetCalculatorTest {
         assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
                         personQuery(
-                                "pkg1",
-                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                "recent_person"),
-                        groupQuery(
-                                "pkg2",
-                                Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                "recent_group"));
+                                "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "recent_person"),
+                        groupQuery("pkg2", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "recent_group"));
     }
 
     @Test
@@ -192,8 +200,7 @@ public class PeopleMaintenanceTargetCalculatorTest {
         signal.cancel();
 
         assertThrows(
-                OperationCanceledException.class,
-                () -> mCalculator.calculateMissingForAll(signal));
+                OperationCanceledException.class, () -> mCalculator.calculateMissingForAll(signal));
     }
 
     private void stubCallLogs(LookupItem... items) {
