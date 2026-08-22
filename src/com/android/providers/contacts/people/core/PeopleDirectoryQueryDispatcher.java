@@ -31,20 +31,15 @@ import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.stream.Collectors;
 
 /**
- * Dispatches queries to multiple directories in parallel, enforces timeouts, and merges the
- * results.
+ * Dispatches queries to directories and merges the results.
  */
 @NeededForTesting
 public class PeopleDirectoryQueryDispatcher {
     private static final String TAG = "PeopleDirQueryDisp";
 
-    private final ThreadPoolExecutor mQueryExecutor;
-    private final ScheduledExecutorService mCancellationTimeoutExecutor;
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleMaintenanceOrchestrator mMaintenanceOrchestrator;
@@ -56,21 +51,14 @@ public class PeopleDirectoryQueryDispatcher {
     /**
      * Constructs a new dispatcher with required dependencies.
      *
-     * @param queryExecutor The executor to run queries in parallel.
-     * @param cancellationTimeoutExecutor The scheduled executor to enforce active execution
-     *     timeouts.
      * @param singleDirectoryQuerier The querier to perform queries on a single directory.
      * @param notificationDependencyManager The manager to handle notification URI dependencies.
      * @param maintenanceOrchestrator The maintenance orchestrator to route sync requests.
      */
     public PeopleDirectoryQueryDispatcher(
-            ThreadPoolExecutor queryExecutor,
-            ScheduledExecutorService cancellationTimeoutExecutor,
             SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             NotificationDependencyManager notificationDependencyManager,
             PeopleMaintenanceOrchestrator maintenanceOrchestrator) {
-        mQueryExecutor = queryExecutor;
-        mCancellationTimeoutExecutor = cancellationTimeoutExecutor;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
         mMaintenanceOrchestrator = maintenanceOrchestrator;

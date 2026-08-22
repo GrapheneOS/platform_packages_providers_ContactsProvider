@@ -24,16 +24,6 @@ public final class PeopleProviderDefaults {
     private PeopleProviderDefaults() {}
 
     // =========================================================================
-    // Threading & Execution
-    // =========================================================================
-
-    /** Core and max pool size for the query thread pool executor. */
-    public static final int QUERY_EXECUTOR_POOL_SIZE = 4;
-
-    /** Keep-alive time in seconds for idle threads in the query thread pool executor. */
-    public static final long QUERY_EXECUTOR_KEEP_ALIVE_SECONDS = 60L;
-
-    // =========================================================================
     // Data Batching & Caching Limits
     // =========================================================================
 

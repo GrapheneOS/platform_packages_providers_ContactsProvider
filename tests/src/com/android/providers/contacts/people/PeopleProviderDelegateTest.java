@@ -89,8 +89,6 @@ import org.junit.runner.RunWith;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.mockito.Mockito;
@@ -124,9 +122,7 @@ public class PeopleProviderDelegateTest {
     @Mock private NotificationDependencyManager mMockNotificationDependencyManager;
     private PeopleDirectoryQueryDispatcher mQueryDispatcher;
     @Mock private PeopleMaintenanceOrchestrator mOrchestrator;
-    private ThreadPoolExecutor mQueryExecutor;
     private ScheduledExecutorService mDirectoryExecutor;
-    private ScheduledExecutorService mTimeoutExecutor;
 
     private boolean mHasReadContactsPermission = true;
     private boolean mHasManageContactsPermission = true;
@@ -162,11 +158,7 @@ public class PeopleProviderDelegateTest {
                                                 + UUID.randomUUID().toString()));
         mNotificationDependencyManager = mMockNotificationDependencyManager;
 
-        mQueryExecutor =
-                new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
-        mQueryExecutor.allowCoreThreadTimeOut(true);
         mDirectoryExecutor = Executors.newSingleThreadScheduledExecutor();
-        mTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
 
         mHasReadContactsPermission = true;
         mHasManageContactsPermission = true;
@@ -177,8 +169,6 @@ public class PeopleProviderDelegateTest {
     private void startDelegate() {
         mQueryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mQueryExecutor,
-                        mTimeoutExecutor,
                         mSingleDirectoryQuerier,
                         mNotificationDependencyManager,
                         mOrchestrator);
@@ -204,17 +194,9 @@ public class PeopleProviderDelegateTest {
         if (mDelegate != null) {
             mDelegate.shutdown();
         }
-        if (mQueryExecutor != null) {
-            mQueryExecutor.shutdownNow();
-            mQueryExecutor.awaitTermination(1, TimeUnit.SECONDS);
-        }
         if (mDirectoryExecutor != null) {
             mDirectoryExecutor.shutdownNow();
             mDirectoryExecutor.awaitTermination(1, TimeUnit.SECONDS);
-        }
-        if (mTimeoutExecutor != null) {
-            mTimeoutExecutor.shutdownNow();
-            mTimeoutExecutor.awaitTermination(1, TimeUnit.SECONDS);
         }
     }
 
