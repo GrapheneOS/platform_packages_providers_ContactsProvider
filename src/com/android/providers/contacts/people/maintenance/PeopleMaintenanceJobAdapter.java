@@ -35,7 +35,7 @@ import java.util.Map;
  * manage job lifecycle events.
  */
 public class PeopleMaintenanceJobAdapter {
-    private static final String TAG = "PeopleMaintenanceJobAdapter";
+    private static final String TAG = "PeopleMaintenanceJobA";
 
     private final PeopleMaintenanceRunner mRunner;
     private final PeopleMaintenanceScheduler mScheduler;
@@ -97,9 +97,7 @@ public class PeopleMaintenanceJobAdapter {
         if (packageToWork.isEmpty()) {
             Log.w(
                     TAG,
-                    "Package job "
-                            + params.getJobId()
-                            + " dequeued 0 valid package work items.");
+                    "Package job " + params.getJobId() + " dequeued 0 valid package work items.");
             return;
         }
 
@@ -114,11 +112,20 @@ public class PeopleMaintenanceJobAdapter {
             }
             String pkg = entry.getKey();
             List<JobWorkItem> workItems = entry.getValue();
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                        TAG,
+                        "Executing package maintenance for: "
+                                + pkg
+                                + " with "
+                                + workItems.size()
+                                + " work items.");
+            }
             try {
                 mScheduler.notifyWorkStarted(params.getJobId(), pkg, null);
                 mRunner.executePackageMaintenance(pkg, signal);
             } catch (Exception e) {
-                Log.w(TAG, "Sync crashed for package " + pkg + "; isolating fault.", e);
+                Log.e(TAG, "Sync crashed for package " + pkg + "; isolating fault.", e);
             } finally {
                 mScheduler.notifyWorkFinished(params.getJobId(), pkg, null);
                 if (!signal.isCanceled()) {
@@ -164,11 +171,20 @@ public class PeopleMaintenanceJobAdapter {
             return;
         }
 
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Executing targeted sync for "
+                            + workItems.size()
+                            + " work items across "
+                            + targets.size()
+                            + " targets.");
+        }
         try {
             mScheduler.notifyWorkStarted(params.getJobId(), null, targets);
             mRunner.executeTargetedSync(targets, signal);
         } catch (Exception e) {
-            Log.w(TAG, "Targeted sync batch crashed; isolating fault.", e);
+            Log.e(TAG, "Targeted sync batch crashed; isolating fault.", e);
         } finally {
             mScheduler.notifyWorkFinished(params.getJobId(), null, targets);
             if (!signal.isCanceled()) {

@@ -31,20 +31,15 @@ import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.stream.Collectors;
 
 /**
- * Dispatches queries to multiple directories in parallel, enforces timeouts, and merges the
- * results.
+ * Dispatches queries to directories and merges the results.
  */
 @NeededForTesting
 public class PeopleDirectoryQueryDispatcher {
     private static final String TAG = "PeopleDirQueryDisp";
 
-    private final ThreadPoolExecutor mQueryExecutor;
-    private final ScheduledExecutorService mCancellationTimeoutExecutor;
     private final SinglePeopleDirectoryQuerier mSingleDirectoryQuerier;
     private final NotificationDependencyManager mNotificationDependencyManager;
     private final PeopleMaintenanceOrchestrator mMaintenanceOrchestrator;
@@ -56,21 +51,14 @@ public class PeopleDirectoryQueryDispatcher {
     /**
      * Constructs a new dispatcher with required dependencies.
      *
-     * @param queryExecutor The executor to run queries in parallel.
-     * @param cancellationTimeoutExecutor The scheduled executor to enforce active execution
-     *     timeouts.
      * @param singleDirectoryQuerier The querier to perform queries on a single directory.
      * @param notificationDependencyManager The manager to handle notification URI dependencies.
      * @param maintenanceOrchestrator The maintenance orchestrator to route sync requests.
      */
     public PeopleDirectoryQueryDispatcher(
-            ThreadPoolExecutor queryExecutor,
-            ScheduledExecutorService cancellationTimeoutExecutor,
             SinglePeopleDirectoryQuerier singleDirectoryQuerier,
             NotificationDependencyManager notificationDependencyManager,
             PeopleMaintenanceOrchestrator maintenanceOrchestrator) {
-        mQueryExecutor = queryExecutor;
-        mCancellationTimeoutExecutor = cancellationTimeoutExecutor;
         mSingleDirectoryQuerier = singleDirectoryQuerier;
         mNotificationDependencyManager = notificationDependencyManager;
         mMaintenanceOrchestrator = maintenanceOrchestrator;
@@ -86,7 +74,10 @@ public class PeopleDirectoryQueryDispatcher {
             @NonNull Uri originalUri,
             @Nullable String[] originalProjection,
             @Nullable CancellationSignal cancellationSignal) {
-        if (queries.isEmpty()) return null;
+        if (queries.isEmpty()) {
+            Log.w(TAG, "dispatchQueries called with empty queries list");
+            return null;
+        }
 
         Uri notificationUri = mNotificationDependencyManager.generateNotificationUri();
         if (Log.isLoggable(TAG, Log.DEBUG)) {
@@ -101,7 +92,9 @@ public class PeopleDirectoryQueryDispatcher {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(
                         TAG,
-                        "Cache miss detected. Triggering targeted sync via maintenance"
+                        "Cache miss detected for "
+                                + partition.missQueries().size()
+                                + " queries. Triggering targeted sync via maintenance"
                                 + " orchestrator.");
             }
             MergedDirectoryQueries missTargets =
@@ -116,6 +109,13 @@ public class PeopleDirectoryQueryDispatcher {
 
         // 3. Convert results or return empty MatrixCursor fallback
         if (partition.cachedResults().isEmpty()) {
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                        TAG,
+                        "All queries resulted in cache misses; returning empty cursor with"
+                                + " notification URI: "
+                                + notificationUri);
+            }
             return createEmptyCursorWithNotification(
                     originalUri, originalProjection, notificationUri);
         }
@@ -126,7 +126,12 @@ public class PeopleDirectoryQueryDispatcher {
                 convertResultsToCursor(
                         partition.cachedResults(), originalProjection, notificationUri);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(TAG, "Set notification URI: " + notificationUri);
+            Log.d(
+                    TAG,
+                    "Returning cursor with "
+                            + (resultCursor != null ? resultCursor.getCount() : 0)
+                            + " rows and notification URI: "
+                            + notificationUri);
         }
         return resultCursor;
     }

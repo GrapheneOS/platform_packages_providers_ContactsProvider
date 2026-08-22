@@ -15,13 +15,15 @@
  */
 package com.android.providers.contacts.people.directory;
 
+import android.annotation.NonNull;
 import android.content.ContentValues;
 import android.content.pm.ProviderInfo;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.util.Log;
 
 import com.android.providers.contacts.util.NeededForTesting;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -55,7 +57,10 @@ class PeopleDirectoryDao {
      *
      * @param providers The list of {@link ProviderInfo} representing the new directories.
      */
-    void replaceAllDirectories(List<ProviderInfo> providers) {
+    void replaceAllDirectories(@NonNull List<ProviderInfo> providers) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "replaceAllDirectories with " + providers.size() + " providers.");
+        }
         SQLiteDatabase db = mDbHelper.getWritableDatabase();
         db.beginTransaction();
         try {

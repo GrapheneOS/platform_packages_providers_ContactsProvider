@@ -83,12 +83,21 @@ public class PeopleChangeObserver {
                 };
         mOnCallLogChangeRunnable =
                 () -> {
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(
+                                TAG,
+                                "Debounced call log change triggered. Requesting sync for call log"
+                                        + " changes.");
+                    }
                     mOrchestrator.requestSyncForCallLogChanges();
                 };
         mContactsObserver =
                 new ContentObserver(mHandler) {
                     @Override
                     public void onChange(boolean selfChange, Uri uri) {
+                        if (Log.isLoggable(TAG, Log.DEBUG)) {
+                            Log.d(TAG, "Contacts changed (uri=" + uri + ")");
+                        }
                         mHandler.removeCallbacks(mOnContactsChangeRunnable);
                         mHandler.postDelayed(mOnContactsChangeRunnable, mContentChangesDebounceMs);
                     }
@@ -97,6 +106,9 @@ public class PeopleChangeObserver {
                 new ContentObserver(mHandler) {
                     @Override
                     public void onChange(boolean selfChange, Uri uri) {
+                        if (Log.isLoggable(TAG, Log.DEBUG)) {
+                            Log.d(TAG, "Call log changed (uri=" + uri + ")");
+                        }
                         mHandler.removeCallbacks(mOnCallLogChangeRunnable);
                         mHandler.postDelayed(mOnCallLogChangeRunnable, mContentChangesDebounceMs);
                     }

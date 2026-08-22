@@ -98,7 +98,10 @@ public class ContactsReader {
         // permissions, regardless of the caller's permissions.
         final long identity = Binder.clearCallingIdentity();
         try (Cursor cursor = mContentResolver.query(uri, projection, queryArgs, null)) {
-            if (cursor == null) return;
+            if (cursor == null) {
+                Log.w(TAG, "ContentResolver.query returned null cursor for URI: " + uri);
+                return;
+            }
 
             int[] columnIndexes = new int[projection.length];
             for (int i = 0; i < projection.length; i++) {

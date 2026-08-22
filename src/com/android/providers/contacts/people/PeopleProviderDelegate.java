@@ -35,6 +35,7 @@ import android.os.CancellationSignal;
 import android.os.Trace;
 import android.permission.flags.Flags;
 import android.provider.PeopleContract;
+import android.util.IndentingPrintWriter;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.DirectoryQuery;
@@ -51,6 +52,8 @@ import com.android.providers.contacts.people.notification.NotificationDependency
 import com.android.providers.contacts.people.prefetch.PeopleChangeObserver;
 import com.android.providers.contacts.util.ManageContactsPermissionHelper;
 
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.List;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -217,6 +220,7 @@ public class PeopleProviderDelegate {
             }
             PeopleProviderUriType type = PeopleProviderUriType.matchUri(uri);
             if (type == null) {
+                Log.w(TAG, "query() failed: unsupported URI: " + uri);
                 throw new IllegalArgumentException("Unsupported URI: " + uri);
             }
 
@@ -250,8 +254,18 @@ public class PeopleProviderDelegate {
                 return new MatrixCursor(actualProjection);
             }
 
-            return mQueryDispatcher.dispatchQueries(
-                    directoryQueries, uri, projection, cancellationSignal);
+            Cursor cursor =
+                    mQueryDispatcher.dispatchQueries(
+                            directoryQueries, uri, projection, cancellationSignal);
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(
+                        TAG,
+                        "Query completed with "
+                                + (cursor != null ? cursor.getCount() : 0)
+                                + " rows for "
+                                + callingPackage);
+            }
+            return cursor;
         } finally {
             Trace.endSection();
         }
@@ -394,6 +408,16 @@ public class PeopleProviderDelegate {
         PendingIntent pendingIntent =
                 createSecureInteractionIntent(
                         targetPackage, interactionType, queryArgs, callingPackage);
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Created interaction PendingIntent for target package: "
+                            + targetPackage
+                            + ", interactionType: "
+                            + interactionType
+                            + ", caller: "
+                            + callingPackage);
+        }
 
         Bundle result = new Bundle();
         result.putParcelable(
@@ -482,5 +506,26 @@ public class PeopleProviderDelegate {
             Log.e(TAG, "Failed to check package visibility for " + targetPackage, e);
             return false;
         }
+    }
+
+    /** Dumps People Provider internal state for bug reports and dumpsys. */
+    public void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        IndentingPrintWriter ipw = new IndentingPrintWriter(writer, "  ");
+        ipw.println("PEOPLE PROVIDER (com.android.people):");
+        ipw.increaseIndent();
+
+        ipw.println("Registered People Directories:");
+        ipw.increaseIndent();
+        List<PeopleDirectoryInfo> dirs = mDirectoryManager.getAllDirectoryInfos();
+        if (dirs.isEmpty()) {
+            ipw.println("(none)");
+        } else {
+            for (PeopleDirectoryInfo dir : dirs) {
+                ipw.printf(
+                        "id=%d pkg=%s authority=%s\n",
+                        dir.id(), dir.packageName(), dir.authority());
+            }
+        }
+        ipw.decreaseIndent();
     }
 }

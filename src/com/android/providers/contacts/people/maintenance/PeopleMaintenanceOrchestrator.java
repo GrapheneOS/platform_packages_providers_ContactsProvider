@@ -37,7 +37,7 @@ import java.util.concurrent.ExecutorService;
  * work for performance optimization.
  */
 public class PeopleMaintenanceOrchestrator {
-    private static final String TAG = "PeopleMaintenanceOrchestrator";
+    private static final String TAG = "PeopleMaintOrchestrator";
 
     private final PeopleMaintenancePolicy mPolicy;
     private final PeopleMaintenanceRunner mRunner;
@@ -95,6 +95,7 @@ public class PeopleMaintenanceOrchestrator {
         PeopleMaintenancePolicy.ExecutionRoute route =
                 mPolicy.evaluatePackageSync(packageName, isTriggeredByVoipAppRequest);
         if (route == PeopleMaintenancePolicy.ExecutionRoute.DROP) {
+            Log.w(TAG, "Dropping rate-limited package sync request for: " + packageName);
             return false;
         } else if (route != PeopleMaintenancePolicy.ExecutionRoute.SCHEDULE_UNCONSTRAINED) {
             Log.e(
@@ -144,6 +145,20 @@ public class PeopleMaintenanceOrchestrator {
         PeopleMaintenancePolicy.ExecutionRoute route =
                 mPolicy.evaluateTargetedSync(
                         queryTargets.size(), isTriggeredByNewCallLog, isTriggeredByVoipAppRequest);
+
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Routing targeted sync for "
+                            + queryTargets.size()
+                            + " targets with route: "
+                            + route
+                            + " (newCallLog="
+                            + isTriggeredByNewCallLog
+                            + ", voip="
+                            + isTriggeredByVoipAppRequest
+                            + ")");
+        }
 
         if (route == PeopleMaintenancePolicy.ExecutionRoute.IMMEDIATE) {
             mDirectoryExecutor.execute(() -> mRunner.executeTargetedSync(queryTargets, null));

@@ -17,47 +17,33 @@ package com.android.providers.contacts.people;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
-import android.content.BroadcastReceiver;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.database.Cursor;
-import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.os.Trace;
-import android.provider.DeviceConfig;
-import android.provider.PeopleContract;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
-import com.android.providers.contacts.people.core.PeopleProviderUriType;
-import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
-import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
-import com.android.providers.contacts.people.notification.NotificationDependencyManager;
-import com.android.providers.contacts.people.prefetch.CallLogsReader;
-import com.android.providers.contacts.people.prefetch.ContactsReader;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceFactory;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceJobAdapter;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
+import com.android.providers.contacts.people.notification.NotificationDependencyManager;
+import com.android.providers.contacts.people.prefetch.CallLogsReader;
+import com.android.providers.contacts.people.prefetch.ContactsReader;
 import com.android.providers.contacts.util.NeededForTesting;
 
-import java.util.List;
-import java.util.function.Supplier;
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.Objects;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.LinkedBlockingQueue;
 
 /**
  * The {@link ContentProvider} that acts as a centralized hub for people-related data in the Android
@@ -73,8 +59,6 @@ public class PeopleProvider extends ContentProvider {
 
     private PeopleProviderDelegate mDelegate;
     private PeopleMaintenanceJobAdapter mJobAdapter;
-    private ThreadPoolExecutor mQueryExecutor;
-    private ScheduledExecutorService mCancellationTimeoutExecutor;
     private ScheduledExecutorService mDirectoryExecutor;
 
     @Override
@@ -85,15 +69,6 @@ public class PeopleProvider extends ContentProvider {
         Context context = Objects.requireNonNull(getContext());
 
         // Create executors
-        mQueryExecutor =
-                new ThreadPoolExecutor(
-                        PeopleProviderDefaults.QUERY_EXECUTOR_POOL_SIZE,
-                        PeopleProviderDefaults.QUERY_EXECUTOR_POOL_SIZE,
-                        PeopleProviderDefaults.QUERY_EXECUTOR_KEEP_ALIVE_SECONDS,
-                        TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>());
-        mQueryExecutor.allowCoreThreadTimeOut(true);
-        mCancellationTimeoutExecutor = Executors.newSingleThreadScheduledExecutor();
         mDirectoryExecutor = Executors.newSingleThreadScheduledExecutor();
 
         // Create dependencies for the delegate
@@ -126,8 +101,6 @@ public class PeopleProvider extends ContentProvider {
 
         PeopleDirectoryQueryDispatcher queryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mQueryExecutor,
-                        mCancellationTimeoutExecutor,
                         singleDirectoryQuerier,
                         notificationDependencyManager,
                         orchestrator);
@@ -152,35 +125,24 @@ public class PeopleProvider extends ContentProvider {
 
     @Override
     public void shutdown() {
+        Log.i(TAG, "PeopleProvider.shutdown called");
         super.shutdown();
         if (mDelegate != null) {
             mDelegate.shutdown();
-        }
-        if (mQueryExecutor != null) {
-            mQueryExecutor.shutdown();
-        }
-        if (mCancellationTimeoutExecutor != null) {
-            mCancellationTimeoutExecutor.shutdown();
         }
         if (mDirectoryExecutor != null) {
             mDirectoryExecutor.shutdown();
         }
         try {
-            if (mQueryExecutor != null && !mQueryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
-                mQueryExecutor.shutdownNow();
-            }
-            if (mCancellationTimeoutExecutor != null
-                    && !mCancellationTimeoutExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
-                mCancellationTimeoutExecutor.shutdownNow();
-            }
             if (mDirectoryExecutor != null
                     && !mDirectoryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
                 mDirectoryExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
-            if (mQueryExecutor != null) mQueryExecutor.shutdownNow();
-            if (mCancellationTimeoutExecutor != null) mCancellationTimeoutExecutor.shutdownNow();
-            if (mDirectoryExecutor != null) mDirectoryExecutor.shutdownNow();
+            Log.w(TAG, "Interrupted while awaiting executor shutdown", e);
+            if (mDirectoryExecutor != null) {
+                mDirectoryExecutor.shutdownNow();
+            }
             Thread.currentThread().interrupt();
         }
     }
@@ -219,7 +181,7 @@ public class PeopleProvider extends ContentProvider {
             @Nullable CancellationSignal cancellationSignal) {
         String callingPackage = getCallingPackage();
         if (callingPackage == null) {
-            Log.e(TAG, "No calling package");
+            Log.e(TAG, "refresh() failed: cannot resolve calling package name");
             return false;
         }
         return mDelegate.refresh(callingPackage, uri, extras, cancellationSignal);
@@ -255,6 +217,13 @@ public class PeopleProvider extends ContentProvider {
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
         throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        if (mDelegate != null) {
+            mDelegate.dump(fd, writer, args);
+        }
     }
 
     @NonNull

@@ -45,11 +45,6 @@ import org.mockito.MockitoAnnotations;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -59,8 +54,6 @@ public class PeopleDirectoryQueryDispatcherTest {
     @Mock private NotificationDependencyManager mMockNotificationManager;
     @Mock private PeopleMaintenanceOrchestrator mMockOrchestrator;
 
-    private ThreadPoolExecutor mExecutor;
-    private ScheduledExecutorService mScheduledExecutor;
     private PeopleDirectoryQueryDispatcher mDispatcher;
     private AutoCloseable mMockitoCloseable;
 
@@ -68,16 +61,8 @@ public class PeopleDirectoryQueryDispatcherTest {
     public void setUp() throws Exception {
         mMockitoCloseable = MockitoAnnotations.openMocks(this);
 
-        // Real executor with 2 threads to test parallelism and queueing
-        mExecutor =
-                new ThreadPoolExecutor(2, 2, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
-        mExecutor.allowCoreThreadTimeOut(true);
-        mScheduledExecutor = Executors.newSingleThreadScheduledExecutor();
-
         mDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mExecutor,
-                        mScheduledExecutor,
                         mMockQuerier,
                         mMockNotificationManager,
                         mMockOrchestrator);
@@ -90,12 +75,6 @@ public class PeopleDirectoryQueryDispatcherTest {
 
     @After
     public void tearDown() throws Exception {
-        if (mExecutor != null) {
-            MoreExecutors.shutdownAndAwaitTermination(mExecutor, 5, TimeUnit.SECONDS);
-        }
-        if (mScheduledExecutor != null) {
-            MoreExecutors.shutdownAndAwaitTermination(mScheduledExecutor, 5, TimeUnit.SECONDS);
-        }
         if (mMockitoCloseable != null) {
             mMockitoCloseable.close();
         }

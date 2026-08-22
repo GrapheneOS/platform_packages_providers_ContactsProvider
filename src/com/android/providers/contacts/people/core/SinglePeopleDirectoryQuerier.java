@@ -198,6 +198,12 @@ public class SinglePeopleDirectoryQuerier {
                                 queryArgs,
                                 cancellationSignal)) {
             if (cursor == null) {
+                Log.w(
+                        TAG,
+                        "Remote directory returned null cursor for package: "
+                                + packageName
+                                + " at URI: "
+                                + directoryUri);
                 return emptyResult(uriType);
             }
             return switch (uriType) {
@@ -205,16 +211,41 @@ public class SinglePeopleDirectoryQuerier {
                     List<Person> persons =
                             PeopleModels.cursorToPersons(cursor, packageName, authority);
                     mCacheDao.cachePersonsQueryResult(packageName, persons, query.queryParams());
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(
+                                TAG,
+                                "Retrieved and cached "
+                                        + persons.size()
+                                        + " persons from "
+                                        + packageName);
+                    }
                     yield new PersonQueryResult(persons);
                 }
                 case GROUP -> {
                     List<Group> groups =
                             PeopleModels.cursorToGroups(cursor, packageName, authority);
                     mCacheDao.cacheGroupsQueryResult(packageName, groups, query.queryParams());
+                    if (Log.isLoggable(TAG, Log.DEBUG)) {
+                        Log.d(
+                                TAG,
+                                "Retrieved and cached "
+                                        + groups.size()
+                                        + " groups from "
+                                        + packageName);
+                    }
                     yield new GroupQueryResult(groups);
                 }
                 default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
             };
+        } catch (Exception e) {
+            Log.e(
+                    TAG,
+                    "Failed to query remote directory for package "
+                            + packageName
+                            + " at URI "
+                            + directoryUri,
+                    e);
+            return emptyResult(uriType);
         }
     }
 

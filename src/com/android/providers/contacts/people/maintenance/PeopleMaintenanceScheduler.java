@@ -45,7 +45,7 @@ import java.util.function.Consumer;
  * debounces targeted sync requests.
  */
 public class PeopleMaintenanceScheduler {
-    static final String TAG = "PeopleMaintenanceScheduler";
+    static final String TAG = "PeopleMaintenanceSchedu";
 
     private final PeopleJobScheduler mJobScheduler;
 
@@ -109,8 +109,14 @@ public class PeopleMaintenanceScheduler {
         synchronized (mLock) {
             // If a package is already enqueued, no need to enqueue again.
             if (!mEnqueuedPackages.add(packageName)) {
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    Log.d(TAG, "Package refresh already enqueued for: " + packageName);
+                }
                 return;
             }
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "Enqueuing package refresh for: " + packageName);
         }
         // If the job fails to be enqueued, remove it from the set of enqueued packages.
         if (!mJobScheduler.enqueuePackageRefresh(packageName)) {
@@ -123,6 +129,13 @@ public class PeopleMaintenanceScheduler {
     /** Enqueues a targeted sync request, debouncing multiple requests. */
     public void enqueueTargetRefresh(
             @NonNull MergedDirectoryQueries targets, boolean requireIdleAndCharging) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Enqueuing target refresh (requireIdleAndCharging="
+                            + requireIdleAndCharging
+                            + ")");
+        }
         if (requireIdleAndCharging) {
             mIdleDebouncer.add(targets);
         } else {
@@ -266,13 +279,18 @@ class PeopleJobScheduler {
 
     /** Schedules a global maintenance job. See {@link IDLE_JOB_ID}. */
     void scheduleIdle() {
-        if (mJobScheduler == null) return;
+        if (mJobScheduler == null) {
+            Log.e(PeopleMaintenanceScheduler.TAG, "JobScheduler service unavailable.");
+            return;
+        }
         if (mJobScheduler.getPendingJob(IDLE_JOB_ID) != null) return;
 
         int result =
                 mJobScheduler.schedule(
                         createJobInfo(IDLE_JOB_ID, /* requireIdleAndCharging= */ true));
-        if (result != JobScheduler.RESULT_SUCCESS) {
+        if (result == JobScheduler.RESULT_SUCCESS) {
+            Log.i(PeopleMaintenanceScheduler.TAG, "Successfully scheduled idle maintenance job.");
+        } else {
             Log.e(PeopleMaintenanceScheduler.TAG, "Failed to schedule idle job: " + result);
         }
     }

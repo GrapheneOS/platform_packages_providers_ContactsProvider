@@ -108,7 +108,10 @@ public class CallLogsReader {
         // permissions, regardless of the caller's permissions.
         final long identity = Binder.clearCallingIdentity();
         try (Cursor cursor = mContentResolver.query(uri, PROJECTION, queryArgs, null)) {
-            if (cursor == null) return;
+            if (cursor == null) {
+                Log.w(TAG, "ContentResolver.query returned null cursor for CallLog");
+                return;
+            }
 
             int cachedLookupUriIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_LOOKUP_URI);
             int phoneAccountComponentIdx =
@@ -164,7 +167,12 @@ public class CallLogsReader {
         List<LookupItem> recentItems = new ArrayList<>();
         final long identity = Binder.clearCallingIdentity();
         try (Cursor cursor = mContentResolver.query(uri, PROJECTION, queryArgs, null)) {
-            if (cursor == null) return recentItems;
+            if (cursor == null) {
+                Log.w(
+                        TAG,
+                        "ContentResolver.query returned null cursor for recent VoIP CallLog items");
+                return recentItems;
+            }
 
             int cachedLookupUriIdx = cursor.getColumnIndexOrThrow(CallLog.Calls.CACHED_LOOKUP_URI);
             int phoneAccountComponentIdx =

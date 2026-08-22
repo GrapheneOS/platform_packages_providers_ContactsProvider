@@ -19,6 +19,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.os.CancellationSignal;
 import android.provider.PeopleContract;
+import android.util.Log;
 
 import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
@@ -142,6 +143,15 @@ public class PeopleMaintenanceTargetCalculator {
                 });
 
         if (signal != null) signal.throwIfCanceled();
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Calculated "
+                            + mergedQueries.size()
+                            + " missing target queries (package: "
+                            + (singlePackageName != null ? singlePackageName : "all")
+                            + ")");
+        }
         return mergedQueries;
     }
 
