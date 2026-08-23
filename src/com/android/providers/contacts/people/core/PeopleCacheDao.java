@@ -166,12 +166,16 @@ public class PeopleCacheDao {
                                         now);
                         lookupKeyToPersonId.put(person.lookupKey(), personId);
                     }
+                    List<String> missingLookupKeys = new ArrayList<>();
                     queryMapping.forEach(
                             (queryKey, lookupKeys) -> {
-                                if (Persons.Query.SELECTION_TYPE_LOOKUP_KEY.equals(queryKey.type())
-                                        && !lookupKeys.isEmpty()) {
-                                    return; // Auto-included in person_cache_view via UNION ALL from
-                                    // persons table
+                                if (Persons.Query.SELECTION_TYPE_LOOKUP_KEY.equals(
+                                        queryKey.type())) {
+                                    if (lookupKeys.isEmpty()) {
+                                        missingLookupKeys.add(queryKey.value());
+                                    } else {
+                                        return; // Auto-included in person_cache_view via UNION ALL
+                                    }
                                 }
                                 List<Long> personIds =
                                         lookupKeys.stream()
@@ -185,6 +189,14 @@ public class PeopleCacheDao {
                                         personIds,
                                         now);
                             });
+                    if (!missingLookupKeys.isEmpty()) {
+                        mStmtHelper.deleteBatch(
+                                PersonEntry.TABLE_NAME,
+                                PersonEntry.COLUMN_NAME_PACKAGE_NAME,
+                                PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                                packageName,
+                                missingLookupKeys);
+                    }
                 });
     }
 
@@ -219,15 +231,28 @@ public class PeopleCacheDao {
                         mStmtHelper.upsertGroupRow(
                                 packageName, group.lookupKey(), group.displayName(), now);
                     }
+                    List<String> missingGroupLookupKeys = new ArrayList<>();
                     queryMapping.forEach(
                             (queryKey, lookupKeys) -> {
-                                if (Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(queryKey.type())
-                                        && !lookupKeys.isEmpty()) {
-                                    return;
+                                if (Groups.Query.SELECTION_TYPE_LOOKUP_KEY.equals(
+                                        queryKey.type())) {
+                                    if (lookupKeys.isEmpty()) {
+                                        missingGroupLookupKeys.add(queryKey.value());
+                                    } else {
+                                        return;
+                                    }
                                 }
                                 mStmtHelper.upsertGroupQueryEntryRow(
                                         packageName, queryKey.type(), queryKey.value(), now);
                             });
+                    if (!missingGroupLookupKeys.isEmpty()) {
+                        mStmtHelper.deleteBatch(
+                                GroupEntry.TABLE_NAME,
+                                GroupEntry.COLUMN_NAME_PACKAGE_NAME,
+                                GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                                packageName,
+                                missingGroupLookupKeys);
+                    }
                 });
     }
 
