@@ -22,8 +22,10 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Process;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.PeopleCacheDao;
@@ -160,16 +162,26 @@ public class PeopleProvider extends ContentProvider {
                         + " instead.");
     }
 
+    @Nullable
+    private String getCallingPackageOrSelf() {
+        String callingPackage = getCallingPackage();
+        if (callingPackage == null && Binder.getCallingPid() == Process.myPid()) {
+            Context context = getContext();
+            return context != null ? context.getPackageName() : null;
+        }
+        return callingPackage;
+    }
+
     @Override
     public Cursor query(
             @NonNull Uri uri,
             @Nullable String[] projection,
             @Nullable Bundle queryArgs,
             @Nullable CancellationSignal cancellationSignal) {
-        String callingPackage = getCallingPackage();
+        String callingPackage = getCallingPackageOrSelf();
         if (callingPackage == null) {
             Log.e(TAG, "query() failed: cannot resolve calling package name");
-            return null;
+            throw new SecurityException("Cannot resolve calling package name.");
         }
         return mDelegate.query(callingPackage, uri, projection, queryArgs, cancellationSignal);
     }
@@ -179,10 +191,10 @@ public class PeopleProvider extends ContentProvider {
             @NonNull Uri uri,
             @Nullable Bundle extras,
             @Nullable CancellationSignal cancellationSignal) {
-        String callingPackage = getCallingPackage();
+        String callingPackage = getCallingPackageOrSelf();
         if (callingPackage == null) {
             Log.e(TAG, "refresh() failed: cannot resolve calling package name");
-            return false;
+            throw new SecurityException("Cannot resolve calling package name.");
         }
         return mDelegate.refresh(callingPackage, uri, extras, cancellationSignal);
     }
@@ -195,7 +207,7 @@ public class PeopleProvider extends ContentProvider {
     @Nullable
     @Override
     public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
-        String callingPackage = getCallingPackage();
+        String callingPackage = getCallingPackageOrSelf();
         if (callingPackage == null) {
             Log.e(TAG, "call() failed: cannot resolve calling package name");
             throw new SecurityException("Cannot resolve calling package name.");
