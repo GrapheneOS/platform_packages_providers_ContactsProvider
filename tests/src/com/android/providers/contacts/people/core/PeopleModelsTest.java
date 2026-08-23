@@ -163,6 +163,10 @@ public class PeopleModelsTest {
         MatrixCursor cursor = PeopleModels.convertPersonsToCursor(persons, null);
 
         assertThat(cursor.getCount()).isEqualTo(1);
+        assertThat(cursor.getColumnNames())
+                .asList()
+                .containsExactlyElementsIn(PeopleModels.CLIENT_PERSON_PROJECTION)
+                .inOrder();
         assertThat(cursor.moveToFirst()).isTrue();
 
         int lookupKeyIdx = cursor.getColumnIndex(PeopleContract.Persons.LOOKUP_KEY);
@@ -172,6 +176,8 @@ public class PeopleModelsTest {
         int isKnownIdx = cursor.getColumnIndex(PeopleContract.Persons.IS_KNOWN);
         int valueIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE);
         int typeIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_TYPE);
+        int authIdx = cursor.getColumnIndex(PeopleContract.Directory.DIRECTORY_AUTHORITY);
+        int pkgIdx = cursor.getColumnIndex(PeopleContract.Directory.PACKAGE_NAME);
 
         assertThat(cursor.getString(lookupKeyIdx)).isEqualTo("lookup1");
         assertThat(cursor.getString(photoUriIdx)).isEqualTo("photo1");
@@ -180,12 +186,40 @@ public class PeopleModelsTest {
         assertThat(cursor.getInt(isKnownIdx)).isEqualTo(1);
         assertThat(cursor.getString(valueIdx)).isEqualTo("value1");
         assertThat(cursor.getString(typeIdx)).isEqualTo("type1");
+        assertThat(cursor.getString(authIdx)).isEqualTo(AUTHORITY);
+        assertThat(cursor.getString(pkgIdx)).isEqualTo(PKG);
+    }
+
+    @Test
+    public void convertPersonsToCursor_customProjection_returnsRequestedColumns() {
+        List<PeopleModels.Person> persons = List.of(
+                new PeopleModels.Person(
+                        "lookup1", "photo1", "Name 1", 1, true, "value1", "type1", PKG, AUTHORITY)
+        );
+        String[] projection = {
+                PeopleContract.Persons.DISPLAY_NAME,
+                PeopleContract.Directory.PACKAGE_NAME
+        };
+
+        MatrixCursor cursor = PeopleModels.convertPersonsToCursor(persons, projection);
+
+        assertThat(cursor.getColumnNames())
+                .asList()
+                .containsExactly((Object[]) projection)
+                .inOrder();
+        assertThat(cursor.moveToFirst()).isTrue();
+        assertThat(cursor.getString(0)).isEqualTo("Name 1");
+        assertThat(cursor.getString(1)).isEqualTo(PKG);
     }
 
     @Test
     public void convertPersonsToCursor_nullList_returnsEmptyCursor() {
         MatrixCursor cursor = PeopleModels.convertPersonsToCursor(null, null);
         assertThat(cursor.getCount()).isEqualTo(0);
+        assertThat(cursor.getColumnNames())
+                .asList()
+                .containsExactlyElementsIn(PeopleModels.CLIENT_PERSON_PROJECTION)
+                .inOrder();
     }
 
     @Test
@@ -198,22 +232,56 @@ public class PeopleModelsTest {
         MatrixCursor cursor = PeopleModels.convertGroupsToCursor(groups, null);
 
         assertThat(cursor.getCount()).isEqualTo(1);
+        assertThat(cursor.getColumnNames())
+                .asList()
+                .containsExactlyElementsIn(PeopleModels.CLIENT_GROUP_PROJECTION)
+                .inOrder();
         assertThat(cursor.moveToFirst()).isTrue();
 
         int lookupKeyIdx = cursor.getColumnIndex(PeopleContract.Groups.LOOKUP_KEY);
         int displayNameIdx = cursor.getColumnIndex(PeopleContract.Groups.DISPLAY_NAME);
         int valueIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_VALUE);
         int typeIdx = cursor.getColumnIndex(PeopleContract.QUERY_ARG_SELECTION_TYPE);
+        int authIdx = cursor.getColumnIndex(PeopleContract.Directory.DIRECTORY_AUTHORITY);
+        int pkgIdx = cursor.getColumnIndex(PeopleContract.Directory.PACKAGE_NAME);
 
         assertThat(cursor.getString(lookupKeyIdx)).isEqualTo("lookup1");
         assertThat(cursor.getString(displayNameIdx)).isEqualTo("Group 1");
         assertThat(cursor.getString(valueIdx)).isEqualTo("value1");
         assertThat(cursor.getString(typeIdx)).isEqualTo("type1");
+        assertThat(cursor.getString(authIdx)).isEqualTo(AUTHORITY);
+        assertThat(cursor.getString(pkgIdx)).isEqualTo(PKG);
+    }
+
+    @Test
+    public void convertGroupsToCursor_customProjection_returnsRequestedColumns() {
+        List<PeopleModels.Group> groups = List.of(
+                new PeopleModels.Group(
+                        "lookup1", "Group 1", "value1", "type1", PKG, AUTHORITY)
+        );
+        String[] projection = {
+                PeopleContract.Groups.DISPLAY_NAME,
+                PeopleContract.Directory.DIRECTORY_AUTHORITY
+        };
+
+        MatrixCursor cursor = PeopleModels.convertGroupsToCursor(groups, projection);
+
+        assertThat(cursor.getColumnNames())
+                .asList()
+                .containsExactly((Object[]) projection)
+                .inOrder();
+        assertThat(cursor.moveToFirst()).isTrue();
+        assertThat(cursor.getString(0)).isEqualTo("Group 1");
+        assertThat(cursor.getString(1)).isEqualTo(AUTHORITY);
     }
 
     @Test
     public void convertGroupsToCursor_nullList_returnsEmptyCursor() {
         MatrixCursor cursor = PeopleModels.convertGroupsToCursor(null, null);
         assertThat(cursor.getCount()).isEqualTo(0);
+        assertThat(cursor.getColumnNames())
+                .asList()
+                .containsExactlyElementsIn(PeopleModels.CLIENT_GROUP_PROJECTION)
+                .inOrder();
     }
 }
