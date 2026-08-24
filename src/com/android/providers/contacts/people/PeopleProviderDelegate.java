@@ -55,6 +55,7 @@ import com.android.providers.contacts.util.ManageContactsPermissionHelper;
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -407,7 +408,11 @@ public class PeopleProviderDelegate {
 
         PendingIntent pendingIntent =
                 createSecureInteractionIntent(
-                        targetPackage, interactionType, queryArgs, callingPackage);
+                        targetPackage,
+                        interactionType,
+                        queryArgs,
+                        callingPackage,
+                        directoryQuery);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(
                     TAG,
@@ -429,9 +434,13 @@ public class PeopleProviderDelegate {
             @NonNull String targetPackage,
             @NonNull String interactionType,
             @NonNull Bundle queryArgs,
-            @NonNull String callingPackage) {
+            @NonNull String callingPackage,
+            @NonNull DirectoryQuery directoryQuery) {
         Intent intent = new Intent(PeopleContract.Intents.ACTION_START_PEOPLE_INTERACTION);
         intent.setPackage(targetPackage);
+        intent.setIdentifier(
+                generateInteractionIdentifier(
+                        callingPackage, targetPackage, interactionType, directoryQuery));
         intent.putExtra(PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE, interactionType);
         intent.putExtra(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
         intent.putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://" + callingPackage));
@@ -454,12 +463,6 @@ public class PeopleProviderDelegate {
                             + " intent.");
         }
 
-        // TODO (b/40013994): make this ONE_SHOT maybe.
-
-        // Mint the sealed FLAG_IMMUTABLE PendingIntent under the calling client's identity
-        // to associate the creator privileges with the client app.
-        // According to PendingIntent documentation, FLAG_UPDATE_CURRENT is important to ensure
-        // that the system does not reuse a past PendingIntent that only has different extras.
         ActivityOptions options =
                 ActivityOptions.makeBasic()
                         .setPendingIntentCreatorBackgroundActivityStartMode(
@@ -470,6 +473,28 @@ public class PeopleProviderDelegate {
                 intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT,
                 options.toBundle());
+    }
+
+    /**
+     * Generates a deterministic canonical identifier string for an interaction request.
+     * Setting this on {@link Intent#setIdentifier(String)} ensures that {@link Intent#filterEquals}
+     * distinguishes requests for different contacts, interaction types, and calling apps, while
+     * allowing ActivityManagerService to reuse cached {@link PendingIntent} tokens for identical
+     * requests.
+     */
+    private static String generateInteractionIdentifier(
+            @NonNull String callingPackage,
+            @NonNull String targetPackage,
+            @NonNull String interactionType,
+            @NonNull DirectoryQuery directoryQuery) {
+        return "people_interaction:"
+                + callingPackage
+                + ":"
+                + targetPackage
+                + ":"
+                + interactionType
+                + ":"
+                + directoryQuery.hashCode();
     }
 
     private void enforceManageContactsPermissions() {
