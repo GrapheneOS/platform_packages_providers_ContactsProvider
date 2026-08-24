@@ -22,11 +22,13 @@ import android.accounts.AuthenticatorDescription;
 import android.content.ContentProviderOperation;
 import android.content.ContentValues;
 import android.content.SyncAdapterType;
+import android.database.Cursor;
 import android.net.Uri;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.RawContacts.DefaultAccount.DefaultAccountAndState;
+import android.stats.contactsprovider.MimeType;
 import android.stats.contactsprovider.OperationContext;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -196,5 +198,125 @@ public class ContactsProvider2LoggingTest extends BaseContactsProvider2Test {
         assertEquals(1, loggedRawContactInsertEvents.size());
         AtomsProto.ContactsProviderStatusReported event = loggedRawContactInsertEvents.getFirst();
         assertEquals(OperationContext.OPERATION_CONTEXT_BULK, event.getOperationContext());
+    }
+
+    @Test
+    public void testMimeTypeLogging_insert_logsSingleMimeType() {
+        long rawContactId = RawContactUtil.createRawContact(mResolver);
+
+        ContentValues values = new ContentValues();
+        values.put(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
+        values.put(
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE);
+        values.put(ContactsContract.CommonDataKinds.Phone.NUMBER, "555-1234");
+
+        mResolver.insert(ContactsContract.Data.CONTENT_URI, values);
+
+        List<AtomsProto.ContactsProviderStatusReported> events =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        e ->
+                                e.getApiType()
+                                        == AtomsProto.ContactsProviderStatusReported.ApiType
+                                                .INSERT);
+
+        AtomsProto.ContactsProviderStatusReported event = events.getLast();
+        assertEquals(1, event.getMimeTypeCount());
+        assertEquals(MimeType.MIME_TYPE_PHONE, event.getMimeType(0));
+    }
+
+    @Test
+    public void testMimeTypeLogging_queryDedicatedUri_usesUriMatcher() {
+        // Insert dummy data so the query returns a result > 0
+        long rawContactId = RawContactUtil.createRawContact(mResolver);
+        ContentValues values = new ContentValues();
+        values.put(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
+        values.put(
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE);
+        mResolver.insert(ContactsContract.Data.CONTENT_URI, values);
+
+        // Query the dedicated Phone URI directly
+        Cursor c =
+                mResolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI, null, null, null, null);
+        int cursorSize = 0;
+        if (c != null) {
+            cursorSize = c.getCount();
+            c.close();
+        }
+
+        List<AtomsProto.ContactsProviderStatusReported> events =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        e ->
+                                e.getApiType()
+                                        == AtomsProto.ContactsProviderStatusReported.ApiType.QUERY);
+
+        AtomsProto.ContactsProviderStatusReported event = events.getLast();
+        assertTrue(cursorSize > 0);
+        assertEquals(1, event.getMimeTypeCount());
+        assertEquals(MimeType.MIME_TYPE_PHONE, event.getMimeType(0));
+    }
+
+    @Test
+    public void testMimeTypeLogging_queryGenericUri_reportsMimeTypeGenericData() {
+        // Insert dummy email data
+        long rawContactId = RawContactUtil.createRawContact(mResolver);
+        ContentValues values = new ContentValues();
+        values.put(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
+        values.put(
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE);
+        mResolver.insert(ContactsContract.Data.CONTENT_URI, values);
+
+        Cursor c =
+                mResolver.query(
+                        ContactsContract.Data.CONTENT_URI,
+                        null,
+                        ContactsContract.Data.MIMETYPE + " = ?",
+                        new String[] {ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE},
+                        null);
+        int cursorSize = 0;
+        if (c != null) {
+            cursorSize = c.getCount();
+            c.close();
+        }
+
+        List<AtomsProto.ContactsProviderStatusReported> events =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        e ->
+                                e.getApiType()
+                                        == AtomsProto.ContactsProviderStatusReported.ApiType.QUERY);
+
+        AtomsProto.ContactsProviderStatusReported event = events.getLast();
+        assertTrue(cursorSize > 0);
+        assertEquals(1, event.getMimeTypeCount());
+        assertEquals(MimeType.MIME_TYPE_GENERIC_DATA, event.getMimeType(0));
+    }
+
+    @Test
+    public void testMimeTypeLogging_zeroResults_logsIntent() {
+        // Query the dedicated Phone URI, but for a non-existent contact
+        Cursor c =
+                mResolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        null,
+                        ContactsContract.Data._ID + " = -1",
+                        null,
+                        null);
+        if (c != null) c.close();
+
+        List<AtomsProto.ContactsProviderStatusReported> events =
+                mContactsProviderStatsLog.getLoggedEvents(
+                        e ->
+                                e.getApiType()
+                                        == AtomsProto.ContactsProviderStatusReported.ApiType.QUERY);
+
+        AtomsProto.ContactsProviderStatusReported event = events.getLast();
+
+        assertEquals(0, event.getResultCount());
+
+        assertEquals(1, event.getMimeTypeCount());
+        assertEquals(MimeType.MIME_TYPE_PHONE, event.getMimeType(0));
     }
 }
