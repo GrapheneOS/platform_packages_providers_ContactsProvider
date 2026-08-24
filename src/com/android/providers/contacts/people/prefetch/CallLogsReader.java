@@ -207,7 +207,8 @@ public class CallLogsReader {
      *     "com.android.example.app/com.android.example.app.VoipAppMainActivity"). The package name
      *     is the first part before the '/'.
      * @param cachedContactUriString The URI string to parse. It should be in the format of
-     *     "content://com.android.people/{type}/lookup/{key}", where type is "persons" or "groups".
+     *     "content://com.android.people/{type}/lookup/{key}", where type is "persons" or "groups",
+     *     and may optionally include arbitrary query parameters.
      * @return The parsed lookup item, or null if the URI is not valid.
      */
     @Nullable
@@ -226,15 +227,48 @@ public class CallLogsReader {
             return null;
         }
 
-        if (cachedContactUriString.startsWith(PERSONS_PREFIX)) {
-            String key = cachedContactUriString.substring(PERSONS_PREFIX.length());
-            return new LookupItem(LookupType.PERSON, key, packageName);
-        } else if (cachedContactUriString.startsWith(GROUPS_PREFIX)) {
-            String key = cachedContactUriString.substring(GROUPS_PREFIX.length());
-            return new LookupItem(LookupType.GROUP, key, packageName);
+        if (TextUtils.isEmpty(cachedContactUriString)) {
+            return null;
         }
 
-        Log.w(TAG, "Could not parse lookup key from URI: " + cachedContactUriString);
-        return null;
+        LookupType type;
+        String rawKey;
+        if (cachedContactUriString.startsWith(PERSONS_PREFIX)) {
+            type = LookupType.PERSON;
+            rawKey = cachedContactUriString.substring(PERSONS_PREFIX.length());
+        } else if (cachedContactUriString.startsWith(GROUPS_PREFIX)) {
+            type = LookupType.GROUP;
+            rawKey = cachedContactUriString.substring(GROUPS_PREFIX.length());
+        } else {
+            Log.w(TAG, "Could not parse lookup key from URI: " + cachedContactUriString);
+            return null;
+        }
+
+        // Strip any query parameters, fragments, or matrix parameters from the lookup key
+        int queryIndex = rawKey.indexOf('?');
+        if (queryIndex != -1) {
+            rawKey = rawKey.substring(0, queryIndex);
+        }
+        int fragmentIndex = rawKey.indexOf('#');
+        if (fragmentIndex != -1) {
+            rawKey = rawKey.substring(0, fragmentIndex);
+        }
+        int semiIndex = rawKey.indexOf(';');
+        if (semiIndex != -1) {
+            rawKey = rawKey.substring(0, semiIndex);
+        }
+
+        if (TextUtils.isEmpty(rawKey)) {
+            Log.w(TAG, "Lookup key is empty in URI: " + cachedContactUriString);
+            return null;
+        }
+
+        String lookupKey = Uri.decode(rawKey);
+        if (TextUtils.isEmpty(lookupKey)) {
+            Log.w(TAG, "Decoded lookup key is empty in URI: " + cachedContactUriString);
+            return null;
+        }
+
+        return new LookupItem(type, lookupKey, packageName);
     }
 }
