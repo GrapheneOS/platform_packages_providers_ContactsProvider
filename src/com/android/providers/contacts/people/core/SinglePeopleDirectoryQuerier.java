@@ -83,7 +83,7 @@ public class SinglePeopleDirectoryQuerier {
     }
 
     /**
-     * Evicts the cache before querying the directory which will update the cache again.
+     * Queries the remote directory to refresh the cache and returns the retrieved results.
      *
      * @param query The directory query to refresh.
      * @param cancellationSignal Optional cancellation signal.
@@ -96,7 +96,6 @@ public class SinglePeopleDirectoryQuerier {
             return emptyResult(query.uriType());
         }
 
-        evictCache(query.uriType(), query.getPackageName(), query.queryParams());
         return queryRemoteAndCache(query, authority, cancellationSignal);
     }
 
@@ -162,20 +161,6 @@ public class SinglePeopleDirectoryQuerier {
                             .orElse(null);
             default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
         };
-    }
-
-    private void evictCache(
-            @NonNull PeopleProviderUriType uriType,
-            @NonNull String packageName,
-            @NonNull List<QueryParam> params) {
-        for (QueryParam param : params) {
-            List<String> values = List.copyOf(param.values());
-            switch (uriType) {
-                case PERSON -> mCacheDao.evictPersons(packageName, param.type(), values);
-                case GROUP -> mCacheDao.evictGroups(packageName, param.type(), values);
-                default -> throw new IllegalArgumentException("Unsupported URI type: " + uriType);
-            }
-        }
     }
 
     private PeopleModels.PeopleQueryResult queryRemoteAndCache(
