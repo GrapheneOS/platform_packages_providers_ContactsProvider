@@ -20,6 +20,7 @@ import android.annotation.Nullable;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.provider.PeopleContract;
+import android.provider.PeopleContractInternal.UriType;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -27,34 +28,30 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 
 /** Models for People Directory query results. */
 public final class PeopleModels {
     private static final String TAG = "PeopleModels";
 
     /** Projection for querying a Person from a People Directory. */
-    public static final String[] PERSON_PROJECTION = {
-        PeopleContract.Persons.LOOKUP_KEY,
-        PeopleContract.Persons.PHOTO_URI,
-        PeopleContract.Persons.DISPLAY_NAME,
-        PeopleContract.Persons.CAPABILITY,
-        PeopleContract.Persons.IS_KNOWN,
-        PeopleContract.QUERY_ARG_SELECTION_VALUE,
-        PeopleContract.QUERY_ARG_SELECTION_TYPE
-    };
+    public static final String[] PERSON_PROJECTION = UriType.PERSON.getProjection();
 
     /** Projection for querying a Group from a People Directory. */
-    public static final String[] GROUP_PROJECTION = {
-        PeopleContract.Groups.LOOKUP_KEY,
-        PeopleContract.Groups.DISPLAY_NAME,
-        PeopleContract.QUERY_ARG_SELECTION_VALUE,
-        PeopleContract.QUERY_ARG_SELECTION_TYPE
-    };
+    public static final String[] GROUP_PROJECTION = UriType.GROUP.getProjection();
 
     /** Projection for querying Directories. */
-    public static final String[] DIRECTORY_PROJECTION = {
-        PeopleContract.Directory.DIRECTORY_AUTHORITY, PeopleContract.Directory.PACKAGE_NAME
-    };
+    public static final String[] DIRECTORY_PROJECTION = UriType.DIRECTORIES.getProjection();
+
+    /** Client default projection for querying Persons from PeopleProvider. */
+    public static final String[] CLIENT_PERSON_PROJECTION =
+            Stream.concat(Arrays.stream(PERSON_PROJECTION), Arrays.stream(DIRECTORY_PROJECTION))
+                    .toArray(String[]::new);
+
+    /** Client default projection for querying Groups from PeopleProvider. */
+    public static final String[] CLIENT_GROUP_PROJECTION =
+            Stream.concat(Arrays.stream(GROUP_PROJECTION), Arrays.stream(DIRECTORY_PROJECTION))
+                    .toArray(String[]::new);
 
     /** Represents a Person retrieved from a People Directory. */
     public record Person(
@@ -219,7 +216,7 @@ public final class PeopleModels {
      * Converts a List of Person objects into a MatrixCursor based on the requested projection.
      *
      * @param persons The list of persons to convert.
-     * @param projection The requested projection. If null, standard PERSON_PROJECTION is used.
+     * @param projection The requested projection. If null, CLIENT_PERSON_PROJECTION is used.
      * @return A MatrixCursor containing the person data.
      */
     @NonNull
@@ -228,7 +225,7 @@ public final class PeopleModels {
         return convertToCursor(
                 persons,
                 projection,
-                PERSON_PROJECTION,
+                CLIENT_PERSON_PROJECTION,
                 (person, column) ->
                         switch (column) {
                             case PeopleContract.Persons.LOOKUP_KEY -> person.lookupKey();
@@ -250,7 +247,7 @@ public final class PeopleModels {
      * Converts a List of Group objects into a MatrixCursor based on the requested projection.
      *
      * @param groups The list of groups to convert.
-     * @param projection The requested projection. If null, standard GROUP_PROJECTION is used.
+     * @param projection The requested projection. If null, CLIENT_GROUP_PROJECTION is used.
      * @return A MatrixCursor containing the group data.
      */
     @NonNull
@@ -259,7 +256,7 @@ public final class PeopleModels {
         return convertToCursor(
                 groups,
                 projection,
-                GROUP_PROJECTION,
+                CLIENT_GROUP_PROJECTION,
                 (group, column) ->
                         switch (column) {
                             case PeopleContract.Groups.LOOKUP_KEY -> group.lookupKey();
