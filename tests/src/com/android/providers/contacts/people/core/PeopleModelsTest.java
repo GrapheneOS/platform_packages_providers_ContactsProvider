@@ -51,6 +51,23 @@ public class PeopleModelsTest {
                 "lookup2", null, "Name 2", 0, false, "value2", "type2", PKG, AUTHORITY));
     }
 
+    @Test
+    public void cursorToPersons_optionalColumnsOmitted_returnsPersonsWithDefaults() {
+        String[] projection = {
+                PeopleContract.Persons.LOOKUP_KEY,
+                PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                PeopleContract.QUERY_ARG_SELECTION_TYPE
+        };
+        MatrixCursor cursor = new MatrixCursor(projection);
+        cursor.addRow(new Object[]{"lookup1", "value1", "type1"});
+
+        List<PeopleModels.Person> persons = PeopleModels.cursorToPersons(cursor, PKG, AUTHORITY);
+
+        assertThat(persons).hasSize(1);
+        assertThat(persons.get(0)).isEqualTo(new PeopleModels.Person(
+                "lookup1", null, null, 0, false, "value1", "type1", PKG, AUTHORITY));
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void cursorToPersons_missingRequiredColumns_throwsException() {
         // Missing selection value and type
@@ -106,6 +123,23 @@ public class PeopleModelsTest {
         assertThat(groups).hasSize(1);
         assertThat(groups.get(0)).isEqualTo(new PeopleModels.Group(
                 "lookup1", "Group 1", "value1", "type1", PKG, AUTHORITY));
+    }
+
+    @Test
+    public void cursorToGroups_optionalColumnsOmitted_returnsGroupsWithDefaults() {
+        String[] projection = {
+                PeopleContract.Groups.LOOKUP_KEY,
+                PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                PeopleContract.QUERY_ARG_SELECTION_TYPE
+        };
+        MatrixCursor cursor = new MatrixCursor(projection);
+        cursor.addRow(new Object[]{"lookup1", "value1", "type1"});
+
+        List<PeopleModels.Group> groups = PeopleModels.cursorToGroups(cursor, PKG, AUTHORITY);
+
+        assertThat(groups).hasSize(1);
+        assertThat(groups.get(0)).isEqualTo(new PeopleModels.Group(
+                "lookup1", null, "value1", "type1", PKG, AUTHORITY));
     }
 
     @Test(expected = IllegalArgumentException.class)
