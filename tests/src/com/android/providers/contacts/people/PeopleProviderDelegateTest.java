@@ -30,6 +30,7 @@ import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
+import com.google.common.base.Preconditions;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.Set;
@@ -643,6 +644,29 @@ public class PeopleProviderDelegateTest {
                         new Bundle(),
                         null);
         assertThat(result).isFalse();
+    }
+
+    @Test
+    public void testRefresh_unindexedDirectory_performsOnDemandDiscoveryAndSucceeds()
+            throws Exception {
+        startDelegate();
+        Preconditions.checkState(
+                mDirectoryManager.getDirectoryInfoByPackageName(TEST_PACKAGE_1) == null,
+                "TEST_PACKAGE_1 must not be indexed before setup");
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        when(mOrchestrator.requestPackageSync(eq(TEST_PACKAGE_1), anyBoolean())).thenReturn(true);
+        Preconditions.checkState(
+                mDirectoryManager.getDirectoryInfoByPackageName(TEST_PACKAGE_1) == null,
+                "DirectoryManager must not have indexed TEST_PACKAGE_1 before refresh call");
+
+        // Call refresh - should trigger on-demand discovery, index it, and succeed
+        boolean result =
+                mDelegate.refresh(
+                        TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, new Bundle(), null);
+
+        assertThat(result).isTrue();
+        assertThat(mDirectoryManager.getDirectoryInfoByPackageName(TEST_PACKAGE_1)).isNotNull();
+        verify(mOrchestrator).requestPackageSync(TEST_PACKAGE_1, true);
     }
 
     @Test

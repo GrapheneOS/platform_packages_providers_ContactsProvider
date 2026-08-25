@@ -289,11 +289,18 @@ public class PeopleProviderDelegate {
             }
 
             PeopleDirectoryInfo directory =
-                    mDirectoryManager
-                            .getDirectoryInfosByPackageNames(List.of(callingPackage))
-                            .stream()
-                            .findFirst()
-                            .orElse(null);
+                    mDirectoryManager.getDirectoryInfoByPackageName(callingPackage);
+            if (directory == null) {
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    Log.d(
+                            TAG,
+                            "Directory info not indexed for "
+                                    + callingPackage
+                                    + ", performing on-demand discovery.");
+                }
+                mDirectoryManager.discoverAndSyncDirectories();
+                directory = mDirectoryManager.getDirectoryInfoByPackageName(callingPackage);
+            }
             if (directory == null) {
                 Log.e(TAG, "Not a directory provider: " + callingPackage);
                 return false;
