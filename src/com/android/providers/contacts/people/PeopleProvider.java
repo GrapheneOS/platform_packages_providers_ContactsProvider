@@ -74,8 +74,9 @@ public class PeopleProvider extends ContentProvider {
         mDirectoryExecutor = Executors.newSingleThreadScheduledExecutor();
 
         // Create dependencies for the delegate
-        PeopleDirectoryManager directoryManager = new PeopleDirectoryManager(context);
         PeopleCacheDao cacheDao = PeopleCacheDao.getInstance(context);
+        PeopleDirectoryManager directoryManager =
+                new PeopleDirectoryManager(context, cacheDao);
         SinglePeopleDirectoryQuerier singleDirectoryQuerier =
                 new SinglePeopleDirectoryQuerier(context, directoryManager, cacheDao);
         NotificationDependencyManager notificationDependencyManager =
