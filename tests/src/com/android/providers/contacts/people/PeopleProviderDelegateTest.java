@@ -169,9 +169,7 @@ public class PeopleProviderDelegateTest {
     private void startDelegate() {
         mQueryDispatcher =
                 new PeopleDirectoryQueryDispatcher(
-                        mSingleDirectoryQuerier,
-                        mNotificationDependencyManager,
-                        mOrchestrator);
+                        mSingleDirectoryQuerier, mNotificationDependencyManager, mOrchestrator);
 
         mDelegate =
                 new PeopleProviderDelegate(
@@ -693,12 +691,14 @@ public class PeopleProviderDelegateTest {
                                         q.getPackageName().equals(TEST_PACKAGE_1)
                                                 && q.uriType() == PeopleProviderUriType.PERSON
                                                 && q.queryParams().size() == 1
-                                                && q.queryParams().get(0)
+                                                && q.queryParams()
+                                                        .get(0)
                                                         .type()
                                                         .equals(
                                                                 PeopleContract.Persons.Query
                                                                         .SELECTION_TYPE_LOOKUP_KEY)
-                                                && q.queryParams().get(0)
+                                                && q.queryParams()
+                                                        .get(0)
                                                         .values()
                                                         .equals(Set.of("lookup_key_1"))),
                         eq(false),
@@ -880,6 +880,100 @@ public class PeopleProviderDelegateTest {
                         extras);
 
         assertInteractionPendingIntent(result, DEFAULT_CLIENT_PACKAGE);
+    }
+
+    @Test
+    public void testCall_createInteractionIntent_distinctRequests_distinctPendingIntents()
+            throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Bundle queryArgs1 =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+        Bundle extras1 = new Bundle();
+        extras1.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras1.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs1);
+        Bundle result1 =
+                mDelegate.call(
+                        DEFAULT_CLIENT_PACKAGE,
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras1);
+        PendingIntent pendingIntent1 =
+                result1.getParcelable(
+                        PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
+                        PendingIntent.class);
+
+        Bundle queryArgs2 =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-456"))
+                        .build();
+        Bundle extras2 = new Bundle();
+        extras2.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VIDEO);
+        extras2.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs2);
+        Bundle result2 =
+                mDelegate.call(
+                        DEFAULT_CLIENT_PACKAGE,
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras2);
+        PendingIntent pendingIntent2 =
+                result2.getParcelable(
+                        PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
+                        PendingIntent.class);
+
+        assertThat(pendingIntent1).isNotNull();
+        assertThat(pendingIntent2).isNotNull();
+        assertThat(pendingIntent1).isNotEqualTo(pendingIntent2);
+    }
+
+    @Test
+    public void testCall_createInteractionIntent_identicalRequests_reusePendingIntent()
+            throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .build();
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+        Bundle result1 =
+                mDelegate.call(
+                        DEFAULT_CLIENT_PACKAGE,
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras);
+        PendingIntent pendingIntent1 =
+                result1.getParcelable(
+                        PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
+                        PendingIntent.class);
+        Bundle result2 =
+                mDelegate.call(
+                        DEFAULT_CLIENT_PACKAGE,
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras);
+        PendingIntent pendingIntent2 =
+                result2.getParcelable(
+                        PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_PENDING_INTENT,
+                        PendingIntent.class);
+
+        assertThat(pendingIntent1).isNotNull();
+        assertThat(pendingIntent2).isNotNull();
+        assertThat(pendingIntent1).isEqualTo(pendingIntent2);
     }
 
     @Test

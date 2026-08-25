@@ -15,6 +15,7 @@
  */
 package com.android.providers.contacts.people.core;
 
+import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.truth.Truth.assertThat;
 
 import android.content.Context;
@@ -132,6 +133,107 @@ public class PeopleCacheDaoTest {
     }
 
     @Test
+    public void cachePersonsQueryResult_lookupKeyUpsert_preservesExistingPersonIdAndJunctions() {
+        // Seed phone query mapping for lookup_key 'lookup1'
+        List<PeopleModels.Person> initialPersons =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "value1",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                PKG,
+                                AUTHORITY));
+        List<QueryParam> phoneParams =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+        mCacheDao.cachePersonsQueryResult(PKG, initialPersons, phoneParams);
+        checkState(
+                mCacheDao
+                        .getPersonsFromCache(PKG, AUTHORITY, phoneParams)
+                        .map(l -> l.equals(initialPersons))
+                        .orElse(false),
+                "Initial person is expected to be cached");
+
+        // Perform upsert with lookup key query and updated name
+        List<PeopleModels.Person> updatedPersons =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1_updated",
+                                "Name 1 Updated",
+                                2,
+                                true,
+                                "lookup1",
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                PKG,
+                                AUTHORITY));
+        List<QueryParam> lookupParams =
+                List.of(
+                        new QueryParam(
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("lookup1")));
+        mCacheDao.cachePersonsQueryResult(PKG, updatedPersons, lookupParams);
+
+        // Verify phone query still resolves and returns updated data
+        Optional<List<PeopleModels.Person>> cachedPhone =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, phoneParams);
+        assertThat(cachedPhone.isPresent()).isTrue();
+        PeopleModels.Person expectedPerson =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1_updated",
+                        "Name 1 Updated",
+                        2,
+                        true,
+                        "value1",
+                        Persons.Query.SELECTION_TYPE_PHONE,
+                        PKG,
+                        AUTHORITY);
+        assertThat(cachedPhone.get()).containsExactly(expectedPerson);
+    }
+
+    @Test
+    public void cachePersonsQueryResult_lookupKeyEmptyList_deletesExistingPersonRowAndJunctions() {
+        // Seed lookup1
+        List<PeopleModels.Person> initialPersons =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "value1",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                PKG,
+                                AUTHORITY));
+        List<QueryParam> phoneParams =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+        mCacheDao.cachePersonsQueryResult(PKG, initialPersons, phoneParams);
+        checkState(
+                mCacheDao
+                        .getPersonsFromCache(PKG, AUTHORITY, phoneParams)
+                        .map(l -> l.equals(initialPersons))
+                        .orElse(false),
+                "Initial person is expected to be cached");
+
+        // Cache empty result for lookup1 (contact deleted remotely)
+        List<QueryParam> lookupParams =
+                List.of(
+                        new QueryParam(
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("lookup1")));
+        mCacheDao.cachePersonsQueryResult(PKG, List.of(), lookupParams);
+
+        // Lookup query returns empty list (negative cache hit)
+        Optional<List<PeopleModels.Person>> cachedLookup =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, lookupParams);
+        assertThat(cachedLookup.isPresent()).isTrue();
+        assertThat(cachedLookup.get()).isEmpty();
+    }
+
+    @Test
     public void getPersonsFromCache_cacheMiss_returnsEmptyOptional() {
         List<QueryParam> params =
                 List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
@@ -181,6 +283,38 @@ public class PeopleCacheDaoTest {
 
         mCacheDao.cacheGroupsQueryResult(PKG, groups, params);
 
+        Optional<List<PeopleModels.Group>> cached =
+                mCacheDao.getGroupsFromCache(PKG, AUTHORITY, params);
+        assertThat(cached.isPresent()).isTrue();
+        assertThat(cached.get()).isEmpty();
+    }
+
+    @Test
+    public void cacheGroupsQueryResult_lookupKeyEmptyList_deletesExistingGroupRow() {
+        // Seed group lookup1
+        List<PeopleModels.Group> initialGroups =
+                List.of(
+                        new PeopleModels.Group(
+                                "lookup1",
+                                "Title 1",
+                                "lookup1",
+                                Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                PKG,
+                                AUTHORITY));
+        List<QueryParam> params =
+                List.of(new QueryParam(Groups.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("lookup1")));
+        mCacheDao.cacheGroupsQueryResult(PKG, initialGroups, params);
+        checkState(
+                mCacheDao
+                        .getGroupsFromCache(PKG, AUTHORITY, params)
+                        .map(l -> l.equals(initialGroups))
+                        .orElse(false),
+                "Initial group is expected to be cached");
+
+        // Cache empty result for lookup1
+        mCacheDao.cacheGroupsQueryResult(PKG, List.of(), params);
+
+        // Verify negative cache hit (hit empty list)
         Optional<List<PeopleModels.Group>> cached =
                 mCacheDao.getGroupsFromCache(PKG, AUTHORITY, params);
         assertThat(cached.isPresent()).isTrue();
@@ -492,7 +626,6 @@ public class PeopleCacheDaoTest {
         assertThat(result.get(pkg1)).containsExactly("group2");
         assertThat(result.get(pkg2)).containsExactly("group1", "group2");
     }
-
 
     @Test
     public void getInstance_returnsSingleton() {

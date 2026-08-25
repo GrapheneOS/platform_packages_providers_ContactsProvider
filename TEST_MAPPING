@@ -10,6 +10,18 @@
                     "include-filter": "android.provider.cts.contacts."
                 }
             ]
+        },
+        {
+            "name": "CtsPeopleProviderTestCases",
+            "file_patterns": [
+                "(/|^)people/.*"
+            ]
+        },
+        {
+            "name": "CtsPeopleProviderHostTestCases",
+            "file_patterns": [
+                "(/|^)people/.*"
+            ]
         }
     ]
 }

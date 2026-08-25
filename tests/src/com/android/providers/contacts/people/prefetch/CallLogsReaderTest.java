@@ -347,6 +347,130 @@ public class CallLogsReaderTest {
         assertThat(recentItems).isEmpty();
     }
 
+    @Test
+    public void testReadLookupKeys_uriWithQueryParameters_stripsQueryParams() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://com.android.people/persons/lookup/key1"
+                                        + "?package_name=com.example.app1",
+                                "com.example.app1/com.example.app1.VoipAppMainActivity"
+                            },
+                            {
+                                "content://com.android.people/groups/lookup/key2"
+                                        + "?package=com.example.app2&foo=bar#frag",
+                                "com.example.app2/com.example.app2.MainActivity"
+                            }
+                        }));
+
+        List<List<LookupItem>> deliveredChunks = new ArrayList<>();
+        Consumer<List<LookupItem>> callback = deliveredChunks::add;
+
+        mCallLogsReader.readLookupKeys(200, callback);
+
+        assertThat(deliveredChunks).hasSize(1);
+        assertThat(deliveredChunks.get(0))
+                .containsExactly(
+                        new LookupItem(LookupType.PERSON, "key1", "com.example.app1"),
+                        new LookupItem(LookupType.GROUP, "key2", "com.example.app2"))
+                .inOrder();
+    }
+
+    @Test
+    public void testReadLookupKeys_uriWithPackageQueryParam_untrustedWithoutComponent_ignored() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://com.android.people/persons/lookup/key1"
+                                        + "?package_name=com.example.untrusted",
+                                null
+                            },
+                            {
+                                "content://com.android.people/groups/lookup/key2"
+                                        + "?package=com.example.untrusted2",
+                                "invalid_no_slash_component"
+                            }
+                        }));
+
+        List<List<LookupItem>> deliveredChunks = new ArrayList<>();
+        Consumer<List<LookupItem>> callback = deliveredChunks::add;
+
+        mCallLogsReader.readLookupKeys(200, callback);
+
+        assertThat(deliveredChunks).isEmpty();
+    }
+
+    @Test
+    public void testReadLookupKeys_emptyLookupKeyWithQueryParam_ignored() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://com.android.people/persons/lookup/"
+                                        + "?package_name=com.example.app",
+                                "com.example.app/com.example.app.MainActivity"
+                            }
+                        }));
+
+        List<List<LookupItem>> deliveredChunks = new ArrayList<>();
+        Consumer<List<LookupItem>> callback = deliveredChunks::add;
+
+        mCallLogsReader.readLookupKeys(200, callback);
+
+        assertThat(deliveredChunks).isEmpty();
+    }
+
+    @Test
+    public void testReadRecentVoipItems_uriWithQueryParameters() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://com.android.people/persons/lookup/recent1"
+                                        + "?package_name=com.example.voip",
+                                "com.example.voip/com.example.voip.MainActivity"
+                            }
+                        }));
+
+        List<LookupItem> recentItems = mCallLogsReader.readRecentVoipItems(5);
+
+        assertThat(recentItems)
+                .containsExactly(
+                        new LookupItem(LookupType.PERSON, "recent1", "com.example.voip"));
+    }
+
+    @Test
+    public void testReadLookupKeys_arbitraryQueryParamsAndMatrixParams_allStripped() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://com.android.people/persons/lookup/personKey"
+                                        + "?custom_param=123&caller=dialer&foo=bar",
+                                "com.example.app/com.example.app.Activity"
+                            },
+                            {
+                                "content://com.android.people/groups/lookup/groupKey"
+                                        + ";matrix=val?random=true#section",
+                                "com.example.app/com.example.app.Activity"
+                            }
+                        }));
+
+        List<List<LookupItem>> deliveredChunks = new ArrayList<>();
+        Consumer<List<LookupItem>> callback = deliveredChunks::add;
+
+        mCallLogsReader.readLookupKeys(200, callback);
+
+        assertThat(deliveredChunks).hasSize(1);
+        assertThat(deliveredChunks.get(0))
+                .containsExactly(
+                        new LookupItem(LookupType.PERSON, "personKey", "com.example.app"),
+                        new LookupItem(LookupType.GROUP, "groupKey", "com.example.app"))
+                .inOrder();
+    }
+
     private static class FakeContentProvider extends ContentProvider {
         private Cursor mCursor;
         private RuntimeException mException;

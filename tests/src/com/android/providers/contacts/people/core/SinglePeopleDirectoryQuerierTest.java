@@ -15,6 +15,7 @@
  */
 package com.android.providers.contacts.people.core;
 
+import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.truth.Truth.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -318,5 +319,243 @@ public class SinglePeopleDirectoryQuerierTest {
         assertThat(((PeopleModels.PersonQueryResult) cachedResult).persons())
                 .containsExactly(expected);
         assertThat(mMockProvider.queryCount).isEqualTo(1);
+    }
+
+    @Test
+    public void testQueryForRefresh_withLookupKey_preservesSearchQueryMappings() {
+        String[] projection = {
+            PeopleContract.Persons.LOOKUP_KEY,
+            PeopleContract.Persons.PHOTO_URI,
+            PeopleContract.Persons.DISPLAY_NAME,
+            PeopleContract.Persons.CAPABILITY,
+            PeopleContract.Persons.IS_KNOWN,
+            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+            PeopleContract.QUERY_ARG_SELECTION_TYPE
+        };
+        // 1. Seed the cache with a phone query associated with lookup_key 'lookup1'
+        MatrixCursor seedCursor = new MatrixCursor(projection);
+        seedCursor.addRow(
+                new Object[] {
+                    "lookup1",
+                    "photo1",
+                    "name1",
+                    1,
+                    1,
+                    "123456",
+                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE
+                });
+        QueryParam phoneParam =
+                QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "123456");
+        List<PeopleModels.Person> persons =
+                PeopleModels.cursorToPersons(
+                        seedCursor, mDirectoryInfo.packageName(), mDirectoryInfo.authority());
+        mCacheDao.cachePersonsQueryResult(
+                mDirectoryInfo.packageName(), persons, List.of(phoneParam));
+
+        DirectoryQuery phoneQuery =
+                DirectoryQuery.of(
+                        mDirectoryInfo.packageName(),
+                        PeopleProviderUriType.PERSON,
+                        List.of(phoneParam));
+
+        // Verify initial cached phone query succeeds as precondition
+        PeopleModels.Person initialExpected =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "name1",
+                        1,
+                        true,
+                        "123456",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        mDirectoryInfo.packageName(),
+                        mDirectoryInfo.authority());
+        PeopleModels.PeopleQueryResult initialPhoneResult = mQuerier.queryCachedOnly(phoneQuery);
+        checkState(
+                initialPhoneResult instanceof PeopleModels.PersonQueryResult pqr
+                        && pqr.persons().equals(List.of(initialExpected)),
+                "Precondition failed: initial phone query result not cached");
+
+        // 2. Perform a targeted refresh on the person by lookup key (as triggered by notifyChange)
+        QueryParam lookupParam =
+                QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "lookup1");
+        DirectoryQuery refreshQuery =
+                DirectoryQuery.of(
+                        mDirectoryInfo.packageName(),
+                        PeopleProviderUriType.PERSON,
+                        List.of(lookupParam));
+
+        MatrixCursor refreshCursor = new MatrixCursor(projection);
+        refreshCursor.addRow(
+                new Object[] {
+                    "lookup1",
+                    "photo1_updated",
+                    "name1_updated",
+                    2,
+                    1,
+                    "lookup1",
+                    PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                });
+        mMockProvider.resultCursor = refreshCursor;
+
+        PeopleModels.PeopleQueryResult refreshResult =
+                mQuerier.queryForRefresh(refreshQuery, null);
+        assertThat(refreshResult).isInstanceOf(PeopleModels.PersonQueryResult.class);
+
+        // 3. Verify that previous phone search mapping is PRESERVED and reflects updated data
+        PeopleModels.PeopleQueryResult phoneResultAfterRefresh =
+                mQuerier.queryCachedOnly(phoneQuery);
+        assertThat(phoneResultAfterRefresh).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        PeopleModels.Person expectedUpdatedPerson =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1_updated",
+                        "name1_updated",
+                        2,
+                        true,
+                        "123456",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                        mDirectoryInfo.packageName(),
+                        mDirectoryInfo.authority());
+        assertThat(((PeopleModels.PersonQueryResult) phoneResultAfterRefresh).persons())
+                .containsExactly(expectedUpdatedPerson);
+    }
+
+    @Test
+    public void
+            testQueryForRefresh_lookupKeyDeletedInRemote_deletesPersonAndRecordsNegativeCache() {
+        String[] projection = {
+            PeopleContract.Persons.LOOKUP_KEY,
+            PeopleContract.Persons.PHOTO_URI,
+            PeopleContract.Persons.DISPLAY_NAME,
+            PeopleContract.Persons.CAPABILITY,
+            PeopleContract.Persons.IS_KNOWN,
+            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+            PeopleContract.QUERY_ARG_SELECTION_TYPE
+        };
+        // 1. Seed the cache with lookup1
+        MatrixCursor seedCursor = new MatrixCursor(projection);
+        seedCursor.addRow(
+                new Object[] {
+                    "lookup1",
+                    "photo1",
+                    "name1",
+                    1,
+                    1,
+                    "lookup1",
+                    PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                });
+        QueryParam lookupParam =
+                QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "lookup1");
+        List<PeopleModels.Person> persons =
+                PeopleModels.cursorToPersons(
+                        seedCursor, mDirectoryInfo.packageName(), mDirectoryInfo.authority());
+        mCacheDao.cachePersonsQueryResult(
+                mDirectoryInfo.packageName(), persons, List.of(lookupParam));
+
+        DirectoryQuery lookupQuery =
+                DirectoryQuery.of(
+                        mDirectoryInfo.packageName(),
+                        PeopleProviderUriType.PERSON,
+                        List.of(lookupParam));
+
+        PeopleModels.Person initialExpected =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "name1",
+                        1,
+                        true,
+                        "lookup1",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        mDirectoryInfo.packageName(),
+                        mDirectoryInfo.authority());
+        PeopleModels.PeopleQueryResult initialLookupResult = mQuerier.queryCachedOnly(lookupQuery);
+        checkState(
+                initialLookupResult instanceof PeopleModels.PersonQueryResult pqr
+                        && pqr.persons().equals(List.of(initialExpected)),
+                "Precondition failed: initial lookup query result not cached");
+
+        // 2. Perform refresh where remote returns empty cursor (deleted in remote directory)
+        mMockProvider.resultCursor = new MatrixCursor(projection);
+
+        PeopleModels.PeopleQueryResult refreshResult =
+                mQuerier.queryForRefresh(lookupQuery, null);
+        assertThat(refreshResult).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        assertThat(((PeopleModels.PersonQueryResult) refreshResult).persons()).isEmpty();
+
+        // 3. Querying cache for lookup1 should now return empty result (negative cache hit)
+        PeopleModels.PeopleQueryResult cachedResult = mQuerier.queryCachedOnly(lookupQuery);
+        assertThat(cachedResult).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        assertThat(((PeopleModels.PersonQueryResult) cachedResult).persons()).isEmpty();
+    }
+
+    @Test
+    public void testQueryForRefresh_remoteError_preservesExistingCache() {
+        String[] projection = {
+            PeopleContract.Persons.LOOKUP_KEY,
+            PeopleContract.Persons.PHOTO_URI,
+            PeopleContract.Persons.DISPLAY_NAME,
+            PeopleContract.Persons.CAPABILITY,
+            PeopleContract.Persons.IS_KNOWN,
+            PeopleContract.QUERY_ARG_SELECTION_VALUE,
+            PeopleContract.QUERY_ARG_SELECTION_TYPE
+        };
+        // 1. Seed the cache with lookup1
+        MatrixCursor seedCursor = new MatrixCursor(projection);
+        seedCursor.addRow(
+                new Object[] {
+                    "lookup1",
+                    "photo1",
+                    "name1",
+                    1,
+                    1,
+                    "lookup1",
+                    PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY
+                });
+        QueryParam lookupParam =
+                QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "lookup1");
+        List<PeopleModels.Person> persons =
+                PeopleModels.cursorToPersons(
+                        seedCursor, mDirectoryInfo.packageName(), mDirectoryInfo.authority());
+        mCacheDao.cachePersonsQueryResult(
+                mDirectoryInfo.packageName(), persons, List.of(lookupParam));
+
+        DirectoryQuery lookupQuery =
+                DirectoryQuery.of(
+                        mDirectoryInfo.packageName(),
+                        PeopleProviderUriType.PERSON,
+                        List.of(lookupParam));
+
+        PeopleModels.Person initialExpected =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "name1",
+                        1,
+                        true,
+                        "lookup1",
+                        PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                        mDirectoryInfo.packageName(),
+                        mDirectoryInfo.authority());
+        PeopleModels.PeopleQueryResult initialLookupResult = mQuerier.queryCachedOnly(lookupQuery);
+        checkState(
+                initialLookupResult instanceof PeopleModels.PersonQueryResult pqr
+                        && pqr.persons().equals(List.of(initialExpected)),
+                "Precondition failed: initial lookup query result not cached");
+
+        // 2. Perform refresh where provider throws an exception
+        mMockProvider.behavior = new FakePeopleDirectory.ThrowException(null);
+
+        PeopleModels.PeopleQueryResult refreshResult =
+                mQuerier.queryForRefresh(lookupQuery, null);
+        assertThat(refreshResult).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        assertThat(((PeopleModels.PersonQueryResult) refreshResult).persons()).isEmpty();
+
+        // 3. Verify cached data remains intact
+        PeopleModels.PeopleQueryResult cachedResult = mQuerier.queryCachedOnly(lookupQuery);
+        assertThat(cachedResult).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        assertThat(((PeopleModels.PersonQueryResult) cachedResult).persons())
+                .containsExactly(initialExpected);
     }
 }
