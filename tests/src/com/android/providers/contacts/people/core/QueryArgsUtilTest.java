@@ -146,21 +146,27 @@ public class QueryArgsUtilTest {
     }
 
     @Test
-    public void extractDirectoryQueries_nullArgs() {
-        List<DirectoryQuery> result =
-                QueryArgsUtil.extractDirectoryQueries(
-                        null, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
-        assertNull(result);
+    public void extractDirectoryQueries_nullArgs_throwsException() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractDirectoryQueries(
+                                null,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
     }
 
     @Test
-    public void extractDirectoryQueries_emptyQueries() {
+    public void extractDirectoryQueries_emptyQueries_throwsException() {
         Bundle args = new PeopleContract.Persons.Query.Builder().build();
 
-        List<DirectoryQuery> result =
-                QueryArgsUtil.extractDirectoryQueries(
-                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
-        assertNull(result);
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractDirectoryQueries(
+                                args,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
     }
 
     @Test
@@ -258,40 +264,117 @@ public class QueryArgsUtilTest {
                 QueryArgsUtil.extractDirectoryQueries(
                         args, PeopleProviderUriType.PERSON, pkg -> false);
 
-        assertNull(result);
+        assertNotNull(result);
+        assertTrue(result.isEmpty());
     }
 
     @Test
-    public void extractSingleDirectoryQuery_nullArgs() {
-        DirectoryQuery query =
-                QueryArgsUtil.extractSingleDirectoryQuery(
-                        null, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
-        assertNull(query);
+    public void extractSingleDirectoryQuery_nullArgs_throwsException() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractSingleDirectoryQuery(
+                                null,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
     }
 
     @Test
-    public void extractSingleDirectoryQuery_multipleQueries_returnsNull() {
+    public void extractSingleDirectoryQuery_emptyQueries_throwsException() {
+        Bundle args = new PeopleContract.Persons.Query.Builder().build();
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractSingleDirectoryQuery(
+                                args,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
+    }
+
+    @Test
+    public void extractSingleDirectoryQuery_multipleQueries_throwsException() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery(PKG_1, List.of("key_pkg1"))
                         .addLookupQuery(PKG_2, List.of("key_pkg2"))
                         .build();
-        DirectoryQuery query =
-                QueryArgsUtil.extractSingleDirectoryQuery(
-                        args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
-        assertNull(query);
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractSingleDirectoryQuery(
+                                args,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
     }
 
     @Test
-    public void extractSingleDirectoryQuery_invalidPackage_returnsNull() {
+    public void extractSingleDirectoryQuery_invalidPackage_throwsException() {
         Bundle args =
                 new PeopleContract.Persons.Query.Builder()
                         .addLookupQuery("invalid_pkg", List.of("key_invalid"))
                         .build();
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractSingleDirectoryQuery(
+                                args,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
+    }
+
+    @Test
+    public void extractDirectoryQueries_malformedSubquery_throwsException() {
+        Bundle query = new Bundle();
+        query.putString(PeopleContract.QUERY_ARG_PACKAGE, PKG_1);
+        // missing selection type
+        query.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"val1"});
+
+        Bundle args = new Bundle();
+        args.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractDirectoryQueries(
+                                args,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
+    }
+
+    @Test
+    public void extractSingleDirectoryQuery_multipleQueriesSamePackage_returnsQuery() {
+        Bundle args =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(PKG_1, List.of("key_pkg1"))
+                        .addPhoneQuery(PKG_1, List.of("12345"))
+                        .build();
         DirectoryQuery query =
                 QueryArgsUtil.extractSingleDirectoryQuery(
                         args, PeopleProviderUriType.PERSON, QueryArgsUtilTest::isPackageValid);
-        assertNull(query);
+        assertNotNull(query);
+        assertEquals(PKG_1, query.getPackageName());
+        assertEquals(2, query.queryParams().size());
+    }
+
+    @Test
+    public void extractSingleDirectoryQuery_malformedSubquery_throwsException() {
+        Bundle query = new Bundle();
+        query.putString(PeopleContract.QUERY_ARG_PACKAGE, PKG_1);
+        // missing selection type
+        query.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"val1"});
+
+        Bundle args = new Bundle();
+        args.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        QueryArgsUtil.extractSingleDirectoryQuery(
+                                args,
+                                PeopleProviderUriType.PERSON,
+                                QueryArgsUtilTest::isPackageValid));
     }
 
     @Test

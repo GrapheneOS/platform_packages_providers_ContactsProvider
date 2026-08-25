@@ -397,6 +397,14 @@ class MaintenanceWork {
             return null;
         }
         PeopleProviderUriType uriType = PeopleProviderUriType.valueOf(uriTypeName);
-        return QueryArgsUtil.extractSingleDirectoryQuery(queryArgs, uriType, pkg::equals);
+        try {
+            return QueryArgsUtil.extractSingleDirectoryQuery(queryArgs, uriType, pkg::equals);
+        } catch (IllegalArgumentException e) {
+            Log.w(
+                    PeopleMaintenanceScheduler.TAG,
+                    "Failed to extract directory query from intent: " + intent,
+                    e);
+            return null;
+        }
     }
 }
