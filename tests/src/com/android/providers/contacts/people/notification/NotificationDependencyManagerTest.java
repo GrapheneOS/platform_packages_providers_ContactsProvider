@@ -86,7 +86,7 @@ public class NotificationDependencyManagerTest {
     @Test
     public void testNotifyDependents_triggersNotification() {
         Uri notificationUri = mManager.generateNotificationUri();
-        Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
         List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
         mManager.addDependency(notificationUri, dependsOnUri, params);
 
@@ -100,7 +100,7 @@ public class NotificationDependencyManagerTest {
     @Test
     public void testNotifyDependents_withDifferentArgs_doesNotTrigger() {
         Uri notificationUri = mManager.generateNotificationUri();
-        Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
         List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
         mManager.addDependency(notificationUri, dependsOnUri, params);
         List<QueryParam> differentParams = List.of(new QueryParam("type1", List.of("value2")));
@@ -116,7 +116,7 @@ public class NotificationDependencyManagerTest {
     public void testNotifyDependents_multipleNotificationUris() {
         Uri notificationUri1 = mManager.generateNotificationUri();
         Uri notificationUri2 = mManager.generateNotificationUri();
-        Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
         List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
         mManager.addDependency(notificationUri1, dependsOnUri, params);
         mManager.addDependency(notificationUri2, dependsOnUri, params);
@@ -133,9 +133,9 @@ public class NotificationDependencyManagerTest {
     @Test
     public void testNotifyDependents_multipleDependencies() {
         Uri notificationUri = mManager.generateNotificationUri();
-        Uri uri1 = Uri.parse("content://com.android.people/persons");
+        Uri uri1 = Uri.parse("content://com.example.directory.people/persons");
         List<QueryParam> params1 = List.of(new QueryParam("type1", List.of("value1")));
-        Uri uri2 = Uri.parse("content://com.android.people/persons");
+        Uri uri2 = Uri.parse("content://com.example.other.people/persons");
         List<QueryParam> params2 = List.of(new QueryParam("type2", List.of("value2")));
         mManager.addDependency(notificationUri, uri1, params1);
         mManager.addDependency(notificationUri, uri2, params2);
@@ -155,7 +155,7 @@ public class NotificationDependencyManagerTest {
     @Test
     public void testLRUEviction() {
         Uri firstUri = mManager.generateNotificationUri();
-        Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
         List<QueryParam> params = List.of(new QueryParam("type1", List.of("value1")));
         mManager.addDependency(firstUri, dependsOnUri, params);
 
@@ -172,12 +172,70 @@ public class NotificationDependencyManagerTest {
     @Test
     public void testNotifyDependents_withEmptyList() {
         Uri notificationUri = mManager.generateNotificationUri();
-        Uri dependsOnUri = Uri.parse("content://com.android.people/persons");
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
         mManager.addDependency(notificationUri, dependsOnUri, List.of());
 
         mManager.notifyDependents(dependsOnUri, List.of());
         assertTrue(
                 "Notification URI should have been notified for empty list",
+                mResolver.wasNotified(notificationUri));
+    }
+
+    @Test
+    public void testNotifyDependents_chunkedSubset_triggersNotification() {
+        Uri notificationUri = mManager.generateNotificationUri();
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
+        List<QueryParam> params =
+                List.of(new QueryParam("phone", List.of("+12345", "+67890")));
+        mManager.addDependency(notificationUri, dependsOnUri, params);
+
+        // Notify for only one of the chunked values
+        mManager.notifyDependents(
+                dependsOnUri, List.of(new QueryParam("phone", List.of("+12345"))));
+
+        assertTrue(
+                "Notification URI should be notified when a subset of chunked keys refreshes",
+                mResolver.wasNotified(notificationUri));
+    }
+
+    @Test
+    public void testNotifyDependents_compoundCriteria_individualChunkTriggersNotification() {
+        Uri notificationUri = mManager.generateNotificationUri();
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
+        List<QueryParam> params =
+                List.of(
+                        new QueryParam("phone", List.of("+12345")),
+                        new QueryParam("email", List.of("alice@example.com")));
+        mManager.addDependency(notificationUri, dependsOnUri, params);
+
+        // First chunk refreshes phone
+        mManager.notifyDependents(
+                dependsOnUri, List.of(new QueryParam("phone", List.of("+12345"))));
+        assertTrue(
+                "Notification URI should be notified for phone chunk",
+                mResolver.wasNotified(notificationUri));
+        // Second chunk refreshes email
+        mResolver.clearNotifications();
+        mManager.notifyDependents(
+                dependsOnUri, List.of(new QueryParam("email", List.of("alice@example.com"))));
+        assertTrue(
+                "Notification URI should be notified for email chunk",
+                mResolver.wasNotified(notificationUri));
+    }
+
+    @Test
+    public void testNotifyDependents_fullDirectorySync_notifiesSpecificKeyListeners() {
+        Uri notificationUri = mManager.generateNotificationUri();
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
+        mManager.addDependency(
+                notificationUri,
+                dependsOnUri,
+                List.of(new QueryParam("phone", List.of("+12345"))));
+
+        // Full directory refresh with empty params
+        mManager.notifyDependents(dependsOnUri, List.of());
+        assertTrue(
+                "Full directory sync should notify specific key listeners",
                 mResolver.wasNotified(notificationUri));
     }
 }

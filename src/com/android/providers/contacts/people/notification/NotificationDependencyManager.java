@@ -26,19 +26,19 @@ import com.android.providers.contacts.people.PeopleProviderDefaults;
 import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.util.NeededForTesting;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Manages dependencies between notification URIs and data URIs with query arguments.
  *
  * <p>It allows callers to generate a notification URI and register multiple dependencies (data URI
  * + query params) for it. When {@code notifyDependents} is called with a data URI and query params,
- * all notification URIs that depend on this pair are notified via {@code
+ * all notification URIs that depend on matching criteria are notified via {@code
  * ContentResolver.notifyChange}.
  *
  * <p>The use of {@code NotificationDependencyManager} is intended for People Directory apps to be
@@ -64,9 +64,6 @@ public class NotificationDependencyManager {
 
     private final ContentResolver mContentResolver;
     private final LruCache<Uri, NotificationMetadata> mNotificationUriData;
-    private final HashMap<NotificationDependency, Set<Uri>> mDependencyToNotificationUris =
-            new HashMap<>();
-    private final ReentrantReadWriteLock mLock = new ReentrantReadWriteLock();
 
     @NeededForTesting
     public NotificationDependencyManager(ContentResolver contentResolver) {
@@ -75,7 +72,7 @@ public class NotificationDependencyManager {
 
     @NeededForTesting
     public NotificationDependencyManager(ContentResolver contentResolver, int maxCapacity) {
-        mContentResolver = contentResolver;
+        mContentResolver = Objects.requireNonNull(contentResolver);
         mNotificationUriData =
                 new LruCache<Uri, NotificationMetadata>(maxCapacity) {
                     @Override
@@ -86,21 +83,6 @@ public class NotificationDependencyManager {
                             NotificationMetadata newValue) {
                         if (evicted && Log.isLoggable(TAG, Log.DEBUG)) {
                             Log.d(TAG, "Notification URI evicted from cache: " + key);
-                        }
-                        if (oldValue != null) {
-                            mLock.writeLock().lock();
-                            try {
-                                for (NotificationDependency dependency : oldValue.dependencies) {
-                                    mDependencyToNotificationUris.computeIfPresent(
-                                            dependency,
-                                            (k, uris) -> {
-                                                uris.remove(key);
-                                                return uris.isEmpty() ? null : uris;
-                                            });
-                                }
-                            } finally {
-                                mLock.writeLock().unlock();
-                            }
                         }
                     }
                 };
@@ -148,16 +130,11 @@ public class NotificationDependencyManager {
 
         NotificationDependency dependency =
                 NotificationDependency.of(dependsOnUri, dependsOnParams);
-        mLock.writeLock().lock();
-        try {
+        // Synchronize on metadata to protect the non-thread-safe dependencies HashSet from
+        // concurrent modification while notifyDependents iterates over it.
+        synchronized (metadata) {
             metadata.dependencies.add(dependency);
-            mDependencyToNotificationUris
-                    .computeIfAbsent(dependency, k -> new HashSet<>())
-                    .add(notificationUri);
-        } finally {
-            mLock.writeLock().unlock();
         }
-
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(
                     TAG,
@@ -180,33 +157,36 @@ public class NotificationDependencyManager {
     @NeededForTesting
     public void notifyDependents(
             @NonNull Uri dependsOnUri, @NonNull List<QueryParam> dependsOnParams) {
-        NotificationDependency dependency =
-                NotificationDependency.of(dependsOnUri, dependsOnParams);
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(TAG, "Starting to notify dependents for dependency: " + dependency);
-        }
-
-        Set<Uri> notificationUrisToNotify = null;
-        mLock.readLock().lock();
-        try {
-            Set<Uri> uris = mDependencyToNotificationUris.get(dependency);
-            if (uris != null) {
-                // Snapshot to avoid holding lock during notify
-                notificationUrisToNotify = new HashSet<>(uris);
-            }
-        } finally {
-            mLock.readLock().unlock();
-        }
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(
                     TAG,
-                    "notificationUrisToNotify: "
-                            + (notificationUrisToNotify != null
-                                    ? notificationUrisToNotify
-                                    : "null"));
+                    "Starting to notify dependents for URI: "
+                            + dependsOnUri
+                            + ", params: "
+                            + dependsOnParams);
         }
-        if (notificationUrisToNotify == null) return;
 
+        Set<Uri> notificationUrisToNotify = new HashSet<>();
+        Map<Uri, NotificationMetadata> snapshot = mNotificationUriData.snapshot();
+        for (Map.Entry<Uri, NotificationMetadata> entry : snapshot.entrySet()) {
+            NotificationMetadata metadata = entry.getValue();
+            if (metadata == null) {
+                continue;
+            }
+            // Synchronize on metadata to guard against ConcurrentModificationException
+            // while iterating dependencies if addDependency is called concurrently.
+            synchronized (metadata) {
+                for (NotificationDependency dependency : metadata.dependencies) {
+                    if (dependency.matches(dependsOnUri, dependsOnParams)) {
+                        notificationUrisToNotify.add(entry.getKey());
+                        break;
+                    }
+                }
+            }
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "notificationUrisToNotify: " + notificationUrisToNotify);
+        }
         for (Uri notificationUri : notificationUrisToNotify) {
             // Ensure it's still in the cache (and implicitly update its LRU access)
             NotificationMetadata metadata = mNotificationUriData.get(notificationUri);
