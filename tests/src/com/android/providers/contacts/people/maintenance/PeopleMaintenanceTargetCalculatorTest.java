@@ -138,12 +138,12 @@ public class PeopleMaintenanceTargetCalculatorTest {
     }
 
     @Test
-    public void calculateMissingForDirectory_whenPackageSpecified_onlyQueriesDirectory() {
+    public void calculateForDirectory_whenPackageSpecified_onlyQueriesDirectory() {
         stubCallLogs(
                 new LookupItem(LookupType.PERSON, "key_pkg1", "pkg1"),
                 new LookupItem(LookupType.PERSON, "key_pkg2", "pkg2"));
 
-        MergedDirectoryQueries targets = mCalculator.calculateMissingForDirectory("pkg1", null);
+        MergedDirectoryQueries targets = mCalculator.calculateForDirectory("pkg1", null);
 
         assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
@@ -151,14 +151,14 @@ public class PeopleMaintenanceTargetCalculatorTest {
     }
 
     @Test
-    public void calculateMissingForDirectory_includesAllRecordsIncludingUnexpired() {
+    public void calculateForDirectory_includesAllRecordsIncludingUnexpired() {
         stubCallLogs(
                 new LookupItem(LookupType.PERSON, "person_key_1", "pkg1"),
                 new LookupItem(LookupType.GROUP, "group_key_1", "pkg1"));
         stubPhones("1234567890");
         stubEmails("email@example.com");
 
-        MergedDirectoryQueries targets = mCalculator.calculateMissingForDirectory("pkg1", null);
+        MergedDirectoryQueries targets = mCalculator.calculateForDirectory("pkg1", null);
 
         assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
                 .containsExactly(
@@ -178,10 +178,10 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         new LookupItem(LookupType.GROUP, "recent_group", "pkg2"));
         when(mMockCallLogsReader.readRecentVoipItems(anyInt())).thenReturn(items);
         when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                        eq("pkg1"), any(), eq(List.of("recent_person")), anyLong()))
+                eq("pkg1"), any(), eq(List.of("recent_person")), anyLong()))
                 .thenReturn(List.of("recent_person"));
         when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValues(
-                        eq("pkg2"), any(), eq(List.of("recent_group")), anyLong()))
+                eq("pkg2"), any(), eq(List.of("recent_group")), anyLong()))
                 .thenReturn(List.of("recent_group"));
 
         MergedDirectoryQueries targets = mCalculator.calculateMissingForRecentItems(null);
@@ -191,6 +191,29 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         personQuery(
                                 "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "recent_person"),
                         groupQuery("pkg2", Groups.Query.SELECTION_TYPE_LOOKUP_KEY, "recent_group"));
+    }
+
+    @Test
+    public void calculateForDirectory_whenDirectoryNotFound_returnsEmptyTargets() {
+        when(mMockDirectoryManager.getDirectoryInfoByPackageName("non_existent_pkg"))
+                .thenReturn(null);
+
+        MergedDirectoryQueries targets =
+                mCalculator.calculateForDirectory("non_existent_pkg", null);
+
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE)).isEmpty();
+    }
+
+    @Test
+    public void calculateMissingForRecentItems_whenCancelled_throwsOperationCanceledException() {
+        when(mMockCallLogsReader.readRecentVoipItems(anyInt()))
+                .thenReturn(List.of(new LookupItem(LookupType.PERSON, "key", "pkg1")));
+        CancellationSignal signal = new CancellationSignal();
+        signal.cancel();
+
+        assertThrows(
+                OperationCanceledException.class,
+                () -> mCalculator.calculateMissingForRecentItems(signal));
     }
 
     @Test

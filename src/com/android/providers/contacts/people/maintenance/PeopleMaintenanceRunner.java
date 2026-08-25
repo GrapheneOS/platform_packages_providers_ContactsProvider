@@ -65,7 +65,7 @@ public class PeopleMaintenanceRunner {
             @NonNull String packageName, @Nullable CancellationSignal signal) {
         Log.i(TAG, "Starting executePackageMaintenance for package: " + packageName);
         MergedDirectoryQueries targets =
-                mTargetCalculator.calculateMissingForDirectory(packageName, signal);
+                mTargetCalculator.calculateForDirectory(packageName, signal);
         executeTargetedSync(targets, signal);
         Log.i(
                 TAG,
