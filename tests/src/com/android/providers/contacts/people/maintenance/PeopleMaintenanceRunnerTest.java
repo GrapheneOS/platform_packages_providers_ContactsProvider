@@ -107,7 +107,7 @@ public class PeopleMaintenanceRunnerTest {
                         PeopleProviderUriType.PERSON,
                         List.of(QueryParam.of("lookup", "key1")));
         MergedDirectoryQueries targets = mergedQueriesOf(query);
-        when(mTargetCalculator.calculateMissingForDirectory(pkg, mCancellationSignal))
+        when(mTargetCalculator.calculateForDirectory(pkg, mCancellationSignal))
                 .thenReturn(targets);
 
         mRunner.executePackageMaintenance(pkg, mCancellationSignal);

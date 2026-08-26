@@ -96,7 +96,12 @@ public final class PeopleModels {
             @NonNull Cursor cursor,
             @NonNull String packageName,
             @NonNull String directoryAuthority) {
-        validateRequiredColumns(cursor, PERSON_PROJECTION);
+        validateRequiredColumns(
+                cursor,
+                PeopleContract.Persons.LOOKUP_KEY,
+
+                PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                PeopleContract.QUERY_ARG_SELECTION_TYPE);
 
         List<Person> list = new ArrayList<>();
         int lookupKeyIdx = cursor.getColumnIndex(PeopleContract.Persons.LOOKUP_KEY);
@@ -165,7 +170,11 @@ public final class PeopleModels {
             @NonNull Cursor cursor,
             @NonNull String packageName,
             @NonNull String directoryAuthority) {
-        validateRequiredColumns(cursor, GROUP_PROJECTION);
+        validateRequiredColumns(
+                cursor,
+                PeopleContract.Groups.LOOKUP_KEY,
+                PeopleContract.QUERY_ARG_SELECTION_VALUE,
+                PeopleContract.QUERY_ARG_SELECTION_TYPE);
 
         List<Group> list = new ArrayList<>();
         int lookupKeyIdx = cursor.getColumnIndex(PeopleContract.Groups.LOOKUP_KEY);
@@ -289,7 +298,7 @@ public final class PeopleModels {
     }
 
     private static void validateRequiredColumns(
-            @NonNull Cursor cursor, @NonNull String[] requiredColumns) {
+            @NonNull Cursor cursor, @NonNull String... requiredColumns) {
         for (String column : requiredColumns) {
             if (cursor.getColumnIndex(column) == -1) {
                 Log.e(TAG, "Missing required column in cursor: " + column);
@@ -300,15 +309,21 @@ public final class PeopleModels {
 
     @Nullable
     private static String getStringOrNull(@NonNull Cursor cursor, int columnIndex) {
-        return cursor.isNull(columnIndex) ? null : cursor.getString(columnIndex);
+        return (columnIndex == -1 || cursor.isNull(columnIndex))
+                ? null
+                : cursor.getString(columnIndex);
     }
 
     private static int getIntOrDefault(@NonNull Cursor cursor, int columnIndex, int defaultValue) {
-        return cursor.isNull(columnIndex) ? defaultValue : cursor.getInt(columnIndex);
+        return (columnIndex == -1 || cursor.isNull(columnIndex))
+                ? defaultValue
+                : cursor.getInt(columnIndex);
     }
 
     private static boolean getBooleanOrDefault(
             @NonNull Cursor cursor, int columnIndex, boolean defaultValue) {
-        return cursor.isNull(columnIndex) ? defaultValue : cursor.getInt(columnIndex) != 0;
+        return (columnIndex == -1 || cursor.isNull(columnIndex))
+                ? defaultValue
+                : cursor.getInt(columnIndex) != 0;
     }
 }

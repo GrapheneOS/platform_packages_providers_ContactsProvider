@@ -20,8 +20,11 @@ import android.net.Uri;
 
 import com.android.providers.contacts.people.core.QueryParam;
 
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -29,19 +32,49 @@ import java.util.Set;
  * parameters.
  */
 record NotificationDependency(
-        @NonNull Uri directoryUri, @NonNull Set<QueryParam> queryParams) {
+        @NonNull Uri directoryUri, @NonNull Map<String, Set<String>> paramsByType) {
 
     NotificationDependency {
-        Objects.requireNonNull(directoryUri, "directoryUri cannot be null");
-        Objects.requireNonNull(queryParams, "queryParams cannot be null");
-        queryParams = Set.copyOf(queryParams);
+        paramsByType = Map.copyOf(paramsByType);
+    }
+
+    /** Factory method that creates a NotificationDependency from a URI and list of QueryParams. */
+    public static NotificationDependency of(
+            @NonNull Uri directoryUri, @NonNull List<QueryParam> queryParams) {
+        Map<String, Set<String>> map = new HashMap<>();
+        for (QueryParam param : queryParams) {
+            map.computeIfAbsent(param.type(), k -> new HashSet<>()).addAll(param.values());
+        }
+        return new NotificationDependency(directoryUri, map);
     }
 
     /**
-     * Factory method that creates a NotificationDependency from a URI and list of QueryParams.
+     * Checks if this dependency matches the changed directory URI and query parameters.
+     *
+     * <p>A match occurs if the directory URIs are identical AND at least one of the following is
+     * true:
+     *
+     * <ul>
+     *   <li>Either the registered dependency or the change notification has empty query parameters
+     *       (representing a full directory-level change or dependency).
+     *   <li>At least one query parameter in {@code changedParams} shares the same selection type
+     *       and contains at least one matching selection value from this dependency.
+     * </ul>
      */
-    public static NotificationDependency of(
-            @NonNull Uri directoryUri, @NonNull List<QueryParam> queryParams) {
-        return new NotificationDependency(directoryUri, Set.copyOf(queryParams));
+    public boolean matches(@NonNull Uri changedUri, @NonNull List<QueryParam> changedParams) {
+        if (!directoryUri.equals(changedUri)) {
+            return false;
+        }
+        if (paramsByType.isEmpty() || changedParams.isEmpty()) {
+            return true;
+        }
+        for (QueryParam changed : changedParams) {
+            Set<String> registeredValues = paramsByType.get(changed.type());
+            if (registeredValues != null
+                    && !Collections.disjoint(registeredValues, changed.values())) {
+                return true;
+            }
+        }
+        return false;
     }
 }

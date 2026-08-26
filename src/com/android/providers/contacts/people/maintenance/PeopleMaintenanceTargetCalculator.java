@@ -33,7 +33,6 @@ import com.android.providers.contacts.util.NeededForTesting;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -69,13 +68,12 @@ public class PeopleMaintenanceTargetCalculator {
 
     /** Calculates missing query targets across all registered directories. */
     public MergedDirectoryQueries calculateMissingForAll(@Nullable CancellationSignal signal) {
-        return internalCalculate(
-                signal, /* singlePackageName= */ null, /* forceRefreshAll= */ false);
+        return internalCalculate(signal, /* targetPackage= */ null, /* forceRefreshAll= */ false);
     }
 
     /** Calculates query targets for a specific directory package, refreshing all records. */
-    public MergedDirectoryQueries calculateMissingForDirectory(
-            String packageName, @Nullable CancellationSignal signal) {
+    public MergedDirectoryQueries calculateForDirectory(
+            @NonNull String packageName, @Nullable CancellationSignal signal) {
         PeopleDirectoryInfo dir = mDirectoryManager.getDirectoryInfoByPackageName(packageName);
         if (dir == null) return new MergedDirectoryQueries();
         return internalCalculate(signal, packageName, /* forceRefreshAll= */ true);
@@ -86,106 +84,47 @@ public class PeopleMaintenanceTargetCalculator {
             @Nullable CancellationSignal signal) {
         List<CallLogsReader.LookupItem> items = mCallLogReader.readRecentVoipItems(/* limit= */ 5);
         if (items == null || items.isEmpty()) return new MergedDirectoryQueries();
-        return processCallLogItems(
-                mDirectoryManager::getDirectoryInfoByPackageName,
-                items,
-                /* forceRefreshAll= */ false);
+        if (signal != null) signal.throwIfCanceled();
+
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
+        collectCallLogTargets(
+                targets, items, /* targetPackage= */ null, /* forceRefreshAll= */ false, signal);
+        return targets;
     }
 
     private MergedDirectoryQueries internalCalculate(
             @Nullable CancellationSignal signal,
-            @Nullable String singlePackageName,
+            @Nullable String targetPackage,
             boolean forceRefreshAll) {
-        MergedDirectoryQueries mergedQueries = new MergedDirectoryQueries();
+        MergedDirectoryQueries targets = new MergedDirectoryQueries();
 
         mCallLogReader.readLookupKeys(
                 mChunkSize,
-                chunk -> {
-                    if (signal != null) signal.throwIfCanceled();
-                    mergedQueries.addAll(
-                            processCallLogItems(
-                                    pkg ->
-                                            (singlePackageName == null
-                                                            || singlePackageName.equals(pkg))
-                                                    ? mDirectoryManager
-                                                            .getDirectoryInfoByPackageName(pkg)
-                                                    : null,
-                                    chunk,
-                                    forceRefreshAll));
-                });
-        mContactsReader.readPhones(
-                mChunkSize,
-                chunk -> {
-                    if (signal != null) signal.throwIfCanceled();
-                    if (singlePackageName != null) {
-                        if (forceRefreshAll) {
-                            mergedQueries.add(
-                                    singlePackageName,
-                                    PeopleProviderUriType.PERSON,
-                                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
-                                    chunk);
-                        } else {
-                            addUncoveredPersonQueryValues(
-                                    mergedQueries,
-                                    PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
-                                    chunk,
-                                    singlePackageName);
-                        }
-                    } else {
-                        addUncoveredPersonQueryValues(
-                                mergedQueries,
-                                PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
-                                chunk);
-                    }
-                });
-        mContactsReader.readEmails(
-                mChunkSize,
-                chunk -> {
-                    if (signal != null) signal.throwIfCanceled();
-                    if (singlePackageName != null) {
-                        if (forceRefreshAll) {
-                            mergedQueries.add(
-                                    singlePackageName,
-                                    PeopleProviderUriType.PERSON,
-                                    PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
-                                    chunk);
-                        } else {
-                            addUncoveredPersonQueryValues(
-                                    mergedQueries,
-                                    PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
-                                    chunk,
-                                    singlePackageName);
-                        }
-                    } else {
-                        addUncoveredPersonQueryValues(
-                                mergedQueries,
-                                PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
-                                chunk);
-                    }
-                });
+                chunk ->
+                        collectCallLogTargets(
+                                targets, chunk, targetPackage, forceRefreshAll, signal));
+        collectContactsTargets(targets, targetPackage, forceRefreshAll, signal);
 
         if (signal != null) signal.throwIfCanceled();
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            Log.d(
-                    TAG,
-                    "Calculated "
-                            + mergedQueries.size()
-                            + " missing target queries (package: "
-                            + (singlePackageName != null ? singlePackageName : "all")
-                            + ")");
-        }
-        return mergedQueries;
+        logCalculatedTargets(targets, targetPackage);
+        return targets;
     }
 
-    private @NonNull MergedDirectoryQueries processCallLogItems(
-            @NonNull Function<String, PeopleDirectoryInfo> getDirectoryInfo,
-            List<CallLogsReader.LookupItem> items,
-            boolean forceRefreshAll) {
-        MergedDirectoryQueries targets = new MergedDirectoryQueries();
-        if (items.isEmpty()) return targets;
+    private void collectCallLogTargets(
+            @NonNull MergedDirectoryQueries targets,
+            @Nullable List<CallLogsReader.LookupItem> items,
+            @Nullable String targetPackage,
+            boolean forceRefreshAll,
+            @Nullable CancellationSignal signal) {
+        if (signal != null) signal.throwIfCanceled();
+        if (items == null || items.isEmpty()) return;
 
         Map<String, Map<CallLogsReader.LookupType, List<String>>> groupedItems =
                 items.stream()
+                        .filter(
+                                item ->
+                                        targetPackage == null
+                                                || targetPackage.equals(item.packageName()))
                         .collect(
                                 Collectors.groupingBy(
                                         CallLogsReader.LookupItem::packageName,
@@ -197,50 +136,96 @@ public class PeopleMaintenanceTargetCalculator {
 
         groupedItems.forEach(
                 (pkg, lookupKeyByLookupType) -> {
-                    PeopleDirectoryInfo dir = getDirectoryInfo.apply(pkg);
+                    PeopleDirectoryInfo dir = mDirectoryManager.getDirectoryInfoByPackageName(pkg);
                     if (dir == null) return;
 
                     List<String> personLookupKeys =
                             lookupKeyByLookupType.getOrDefault(
                                     CallLogsReader.LookupType.PERSON, Collections.emptyList());
-                    if (forceRefreshAll) {
-                        targets.add(
-                                pkg,
-                                PeopleProviderUriType.PERSON,
-                                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                personLookupKeys);
-                    } else {
-                        addUncoveredPersonQueryValues(
-                                targets,
-                                PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                personLookupKeys,
-                                pkg);
-                    }
+                    addPersonTargets(
+                            targets,
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            personLookupKeys,
+                            pkg,
+                            forceRefreshAll);
 
                     List<String> groupLookupKeys =
                             lookupKeyByLookupType.getOrDefault(
                                     CallLogsReader.LookupType.GROUP, Collections.emptyList());
-                    if (forceRefreshAll) {
-                        targets.add(
-                                pkg,
-                                PeopleProviderUriType.GROUP,
-                                PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                groupLookupKeys);
-                    } else {
-                        addUncoveredGroupQueryValues(
-                                targets,
-                                PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
-                                groupLookupKeys,
-                                pkg);
-                    }
+                    addGroupTargets(
+                            targets,
+                            PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            groupLookupKeys,
+                            pkg,
+                            forceRefreshAll);
                 });
-        return targets;
     }
 
-    private void addUncoveredPersonQueryValues(
-            MergedDirectoryQueries targets, String queryType, List<String> queryValues) {
-        if (queryValues.isEmpty()) return;
+    private void collectContactsTargets(
+            @NonNull MergedDirectoryQueries targets,
+            @Nullable String targetPackage,
+            boolean forceRefreshAll,
+            @Nullable CancellationSignal signal) {
+        mContactsReader.readPhones(
+                mChunkSize,
+                chunk -> {
+                    if (signal != null) signal.throwIfCanceled();
+                    addPersonTargets(
+                            targets,
+                            PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
+                            chunk,
+                            targetPackage,
+                            forceRefreshAll);
+                });
+        mContactsReader.readEmails(
+                mChunkSize,
+                chunk -> {
+                    if (signal != null) signal.throwIfCanceled();
+                    addPersonTargets(
+                            targets,
+                            PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
+                            chunk,
+                            targetPackage,
+                            forceRefreshAll);
+                });
+    }
 
+    private void addPersonTargets(
+            @NonNull MergedDirectoryQueries targets,
+            @NonNull String queryType,
+            @NonNull List<String> values,
+            @Nullable String targetPackage,
+            boolean forceRefreshAll) {
+        if (values.isEmpty()) return;
+
+        if (forceRefreshAll && targetPackage != null) {
+            targets.add(targetPackage, PeopleProviderUriType.PERSON, queryType, values);
+        } else if (targetPackage != null) {
+            filterAndAddPersonTargetsForPackage(targets, targetPackage, queryType, values);
+        } else {
+            filterAndAddPersonTargetsForAllPackages(targets, queryType, values);
+        }
+    }
+
+    private void addGroupTargets(
+            @NonNull MergedDirectoryQueries targets,
+            @NonNull String queryType,
+            @NonNull List<String> values,
+            @NonNull String targetPackage,
+            boolean forceRefreshAll) {
+        if (values.isEmpty()) return;
+
+        if (forceRefreshAll) {
+            targets.add(targetPackage, PeopleProviderUriType.GROUP, queryType, values);
+        } else {
+            filterAndAddGroupTargetsForPackage(targets, targetPackage, queryType, values);
+        }
+    }
+
+    private void filterAndAddPersonTargetsForAllPackages(
+            @NonNull MergedDirectoryQueries targets,
+            @NonNull String queryType,
+            @NonNull List<String> queryValues) {
         List<String> packages =
                 mDirectoryManager.getAllDirectoryInfos().stream()
                         .map(PeopleDirectoryInfo::packageName)
@@ -259,33 +244,42 @@ public class PeopleMaintenanceTargetCalculator {
                                 pkg, PeopleProviderUriType.PERSON, queryType, missingQueryValues));
     }
 
-    private void addUncoveredPersonQueryValues(
-            MergedDirectoryQueries targets,
-            String queryType,
-            List<String> queryValues,
-            String packageName) {
-        if (queryValues.isEmpty()) return;
-
+    private void filterAndAddPersonTargetsForPackage(
+            @NonNull MergedDirectoryQueries targets,
+            @NonNull String targetPackage,
+            @NonNull String queryType,
+            @NonNull List<String> queryValues) {
         List<String> missingQueryValues =
                 mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                        packageName, queryType, queryValues, mCacheTtlMs);
+                        targetPackage, queryType, queryValues, mCacheTtlMs);
         if (missingQueryValues.isEmpty()) return;
 
-        targets.add(packageName, PeopleProviderUriType.PERSON, queryType, missingQueryValues);
+        targets.add(targetPackage, PeopleProviderUriType.PERSON, queryType, missingQueryValues);
     }
 
-    private void addUncoveredGroupQueryValues(
-            MergedDirectoryQueries targets,
-            String queryType,
-            List<String> queryValues,
-            String packageName) {
-        if (queryValues.isEmpty()) return;
-
+    private void filterAndAddGroupTargetsForPackage(
+            @NonNull MergedDirectoryQueries targets,
+            @NonNull String targetPackage,
+            @NonNull String queryType,
+            @NonNull List<String> values) {
         List<String> missingQueryValues =
                 mCacheDao.filterUncoveredOrExpiredGroupQueryValues(
-                        packageName, queryType, queryValues, mCacheTtlMs);
+                        targetPackage, queryType, values, mCacheTtlMs);
         if (missingQueryValues.isEmpty()) return;
 
-        targets.add(packageName, PeopleProviderUriType.GROUP, queryType, missingQueryValues);
+        targets.add(targetPackage, PeopleProviderUriType.GROUP, queryType, missingQueryValues);
+    }
+
+    private void logCalculatedTargets(
+            @NonNull MergedDirectoryQueries targets, @Nullable String targetPackage) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(
+                    TAG,
+                    "Calculated "
+                            + targets.size()
+                            + " missing target queries (package: "
+                            + (targetPackage != null ? targetPackage : "all")
+                            + ")");
+        }
     }
 }

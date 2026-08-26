@@ -16,7 +16,9 @@
 package com.android.providers.contacts.people.notification;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import android.net.Uri;
 
@@ -108,5 +110,83 @@ public class NotificationDependencyTest {
 
         assertEquals(dep1, dep2);
         assertEquals(dep1.hashCode(), dep2.hashCode());
+    }
+
+    @Test
+    public void testMatches_sameUriAndExactParams_returnsTrue() {
+        Uri uri = Uri.parse("content://com.test/data");
+        List<QueryParam> params = List.of(new QueryParam("phone", List.of("+12345")));
+        NotificationDependency dep = NotificationDependency.of(uri, params);
+
+        assertTrue(dep.matches(uri, params));
+    }
+
+    @Test
+    public void testMatches_differentUri_returnsFalse() {
+        Uri uri1 = Uri.parse("content://com.test/data1");
+        Uri uri2 = Uri.parse("content://com.test/data2");
+        List<QueryParam> params = List.of(new QueryParam("phone", List.of("+12345")));
+        NotificationDependency dep = NotificationDependency.of(uri1, params);
+
+        assertFalse(dep.matches(uri2, params));
+    }
+
+    @Test
+    public void testMatches_chunkedSubsetParam_returnsTrue() {
+        Uri uri = Uri.parse("content://com.test/data");
+        NotificationDependency dep =
+                NotificationDependency.of(
+                        uri, List.of(new QueryParam("phone", List.of("+12345", "+67890"))));
+
+        // Changed params only has a subset of the registered values
+        assertTrue(dep.matches(uri, List.of(new QueryParam("phone", List.of("+12345")))));
+    }
+
+    @Test
+    public void testMatches_compoundParams_overlappingChunkReturnsTrue() {
+        Uri uri = Uri.parse("content://com.test/data");
+        NotificationDependency dep =
+                NotificationDependency.of(
+                        uri,
+                        List.of(
+                                new QueryParam("phone", List.of("+12345")),
+                                new QueryParam("email", List.of("alice@example.com"))));
+
+        // Phone chunk matches
+        assertTrue(dep.matches(uri, List.of(new QueryParam("phone", List.of("+12345")))));
+        // Email chunk matches
+        assertTrue(
+                dep.matches(
+                        uri, List.of(new QueryParam("email", List.of("alice@example.com")))));
+    }
+
+    @Test
+    public void testMatches_disjointParams_returnsFalse() {
+        Uri uri = Uri.parse("content://com.test/data");
+        NotificationDependency dep =
+                NotificationDependency.of(
+                        uri, List.of(new QueryParam("phone", List.of("+12345"))));
+
+        assertFalse(dep.matches(uri, List.of(new QueryParam("phone", List.of("+99999")))));
+        assertFalse(dep.matches(uri, List.of(new QueryParam("email", List.of("+12345")))));
+    }
+
+    @Test
+    public void testMatches_emptyRegisteredParams_matchesAnyChangeOnUri() {
+        Uri uri = Uri.parse("content://com.test/data");
+        NotificationDependency dep = NotificationDependency.of(uri, List.of());
+
+        assertTrue(dep.matches(uri, List.of(new QueryParam("phone", List.of("+12345")))));
+        assertTrue(dep.matches(uri, List.of()));
+    }
+
+    @Test
+    public void testMatches_emptyChangedParams_matchesAnyRegisteredParamsOnUri() {
+        Uri uri = Uri.parse("content://com.test/data");
+        NotificationDependency dep =
+                NotificationDependency.of(
+                        uri, List.of(new QueryParam("phone", List.of("+12345"))));
+
+        assertTrue(dep.matches(uri, List.of()));
     }
 }
