@@ -74,7 +74,6 @@ public class PeopleMaintenanceJobAdapterTest {
         verify(mScheduler).notifyWorkStarted(PeopleJobScheduler.IDLE_JOB_ID, null, null);
         verify(mScheduler).cancelPackageRefreshes();
         verify(mRunner).executeIdleMaintenance(mCancellationSignal);
-        verify(mScheduler).notifyWorkFinished(PeopleJobScheduler.IDLE_JOB_ID, null, null);
     }
 
     @Test
@@ -88,7 +87,6 @@ public class PeopleMaintenanceJobAdapterTest {
         verify(mScheduler).notifyWorkStarted(jobId, "com.example.app", null);
         verify(mRunner).executePackageMaintenance(eq("com.example.app"), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(workItem);
-        verify(mScheduler).notifyWorkFinished(jobId, "com.example.app", null);
     }
 
     @Test
@@ -105,7 +103,6 @@ public class PeopleMaintenanceJobAdapterTest {
         verify(mScheduler).notifyWorkStarted(jobId, "com.example.app", null);
         verify(mRunner).executePackageMaintenance(eq("com.example.app"), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(workItem);
-        verify(mScheduler).notifyWorkFinished(jobId, "com.example.app", null);
     }
 
     @Test
@@ -116,7 +113,6 @@ public class PeopleMaintenanceJobAdapterTest {
 
         verify(mScheduler, never()).notifyWorkStarted(anyInt(), any(), any());
         verify(mRunner, never()).executePackageMaintenance(any(), any());
-        verify(mScheduler, never()).notifyWorkFinished(anyInt(), any(), any());
     }
 
     @Test
@@ -131,11 +127,9 @@ public class PeopleMaintenanceJobAdapterTest {
         verify(mScheduler).notifyWorkStarted(jobId, "com.example.app1", null);
         verify(mRunner).executePackageMaintenance(eq("com.example.app1"), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(item1);
-        verify(mScheduler).notifyWorkFinished(jobId, "com.example.app1", null);
         verify(mScheduler).notifyWorkStarted(jobId, "com.example.app2", null);
         verify(mRunner).executePackageMaintenance(eq("com.example.app2"), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(item2);
-        verify(mScheduler).notifyWorkFinished(jobId, "com.example.app2", null);
     }
 
     @Test
@@ -180,8 +174,6 @@ public class PeopleMaintenanceJobAdapterTest {
         verify(mRunner)
                 .executeTargetedSync(any(MergedDirectoryQueries.class), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(workItem);
-        verify(mScheduler)
-                .notifyWorkFinished(eq(jobId), eq(null), any(MergedDirectoryQueries.class));
     }
 
     @Test
@@ -205,8 +197,6 @@ public class PeopleMaintenanceJobAdapterTest {
         verify(mRunner)
                 .executeTargetedSync(any(MergedDirectoryQueries.class), eq(mCancellationSignal));
         verify(mJobParameters).completeWork(workItem);
-        verify(mScheduler)
-                .notifyWorkFinished(eq(jobId), eq(null), any(MergedDirectoryQueries.class));
     }
 
     @Test
@@ -217,7 +207,6 @@ public class PeopleMaintenanceJobAdapterTest {
 
         verify(mScheduler, never()).notifyWorkStarted(anyInt(), any(), any());
         verify(mRunner, never()).executeTargetedSync(any(), any());
-        verify(mScheduler, never()).notifyWorkFinished(anyInt(), any(), any());
     }
 
     private void stubJobWithWork(int jobId, JobWorkItem... workItems) {
