@@ -15,6 +15,8 @@
  */
 package com.android.providers.contacts;
 
+import static com.android.providers.contacts.flags.Flags.optimizeLowRamDatabaseOps;
+
 import android.content.BroadcastReceiver;
 import android.content.BroadcastReceiver.PendingResult;
 import android.content.ContentProvider;
@@ -64,16 +66,49 @@ public class ContactsPackageMonitor {
         mContext = context; // Can't use the app context due to a bug with shared process.
 
         // Start the BG thread and register the receiver.
-        mTaskScheduler = new ContactsTaskScheduler(getClass().getSimpleName()) {
-            @Override
-            public void onPerformTask(int taskId, Object arg) {
-                switch (taskId) {
-                    case BACKGROUND_TASK_PACKAGE_EVENT:
-                        onPackageChanged((PackageEventArg) arg);
-                        break;
-                }
-            }
-        };
+        mTaskScheduler =
+                new ContactsTaskScheduler(getClass().getSimpleName()) {
+                    @Override
+                    public void onPerformTask(int taskId, Object arg) {
+                        switch (taskId) {
+                            case BACKGROUND_TASK_PACKAGE_EVENT -> {
+                                PackageEventArg eventArg = (PackageEventArg) arg;
+                                String pkg =
+                                        eventArg.packageName != null ? eventArg.packageName : "";
+                                if (optimizeLowRamDatabaseOps()) {
+                                    boolean retryScheduled = false;
+                                    try {
+                                        retryScheduled =
+                                                !performWithRetry(
+                                                        pkg,
+                                                        taskId,
+                                                        arg,
+                                                        () -> onPackageChanged(eventArg));
+                                    } finally {
+                                        if (!retryScheduled
+                                                && eventArg.broadcastPendingResult != null) {
+                                            if (VERBOSE_LOGGING) {
+                                                Log.v(TAG, "Calling PendingResult.finish()...");
+                                            }
+                                            eventArg.broadcastPendingResult.finish();
+                                        }
+                                    }
+                                } else {
+                                    try {
+                                        onPackageChanged(eventArg);
+                                    } finally {
+                                        if (eventArg.broadcastPendingResult != null) {
+                                            if (VERBOSE_LOGGING) {
+                                                Log.v(TAG, "Calling PendingResult.finish()...");
+                                            }
+                                            eventArg.broadcastPendingResult.finish();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
     }
 
     private void start() {
@@ -118,26 +153,21 @@ public class ContactsPackageMonitor {
     }
 
     private void onPackageChanged(PackageEventArg arg) {
-        try {
-            final String packageName = arg.packageName;
-            if (TextUtils.isEmpty(packageName)) {
-                Log.w(TAG, "Empty package name detected.");
-                return;
-            }
-            if (VERBOSE_LOGGING) Log.d(TAG, "onPackageChanged: Scanning package: " + packageName);
-
-            // First, tell CP2.
-            final ContactsProvider2 provider = getProvider(mContext, ContactsContract.AUTHORITY);
-            if (provider != null) {
-                provider.onPackageChanged(packageName);
-            }
-
-            // Next, if the package is gone, clean up the voicemail.
-            cleanupVoicemail(mContext, packageName);
-        } finally {
-            if (VERBOSE_LOGGING) Log.v(TAG, "Calling PendingResult.finish()...");
-            arg.broadcastPendingResult.finish();
+        final String packageName = arg.packageName;
+        if (TextUtils.isEmpty(packageName)) {
+            Log.w(TAG, "Empty package name detected.");
+            return;
         }
+        if (VERBOSE_LOGGING) Log.d(TAG, "onPackageChanged: Scanning package: " + packageName);
+
+        // First, tell CP2.
+        final ContactsProvider2 provider = getProvider(mContext, ContactsContract.AUTHORITY);
+        if (provider != null) {
+            provider.onPackageChanged(packageName);
+        }
+
+        // Next, if the package is gone, clean up the voicemail.
+        cleanupVoicemail(mContext, packageName);
     }
 
     @VisibleForTesting

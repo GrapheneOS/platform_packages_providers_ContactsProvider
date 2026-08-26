@@ -25,8 +25,6 @@ import static org.mockito.Mockito.when;
 
 import android.accounts.Account;
 import android.accounts.AuthenticatorDescription;
-import android.content.AttributionSource;
-import android.content.PermissionChecker;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentProviderOperation;
@@ -113,6 +111,7 @@ import com.android.providers.contacts.ContactsDatabaseHelper.DbProperties;
 import com.android.providers.contacts.ContactsDatabaseHelper.PresenceColumns;
 import com.android.providers.contacts.ContactsDatabaseHelper.RawContactsColumns;
 import com.android.providers.contacts.ContactsDatabaseHelper.Tables;
+import com.android.providers.contacts.database.DeletedContactsTableUtil;
 import com.android.providers.contacts.flags.Flags;
 import com.android.providers.contacts.tests.R;
 import com.android.providers.contacts.testutil.CommonDatabaseUtils;
@@ -152,10 +151,9 @@ import java.util.Set;
 /**
  * Unit tests for {@link ContactsProvider2}.
  *
- * Run the test like this:
- * <code>
-   adb shell am instrument -e class com.android.providers.contacts.ContactsProvider2Test -w \
-           com.android.providers.contacts.tests/android.test.InstrumentationTestRunner
+ * <p>Run the test like this: <code>
+ * adb shell am instrument -e class com.android.providers.contacts.ContactsProvider2Test -w \
+ * com.android.providers.contacts.tests/android.test.InstrumentationTestRunner
  * </code>
  */
 @RunWith(AndroidJUnit4.class)
@@ -174,6 +172,10 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
     static final String TEST_PHONE_ACCOUNT_HANDLE_ICC_ID1 = "T6E6S6T6I6C6C6I6D";
     static final String TEST_PHONE_ACCOUNT_HANDLE_ICC_ID2 = "T5E5S5T5I5C5C5I5D";
     static final String TEST_COMPONENT_NAME = "foo/bar";
+
+    private static final int TEST_BATCH_SIZE_SMALL = 2;
+    private static final int TEST_BATCH_SIZE_LARGE = 5;
+    private static final int TEST_LOG_COUNT = 5;
 
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
@@ -11814,5 +11816,190 @@ public class ContactsProvider2Test extends BaseContactsProvider2Test {
         } catch (Exception expected) {
             // Other exceptions fine
         }
+    }
+
+    /**
+     * Inserts an orphan contact directly into {@link Tables#CONTACTS} without any associated record
+     * in {@link Tables#RAW_CONTACTS}.
+     *
+     * <p>In ContactsProvider, a contact in {@link Tables#CONTACTS} is defined as "dangling" when it
+     * has no active, non-deleted raw contacts linked to it (i.e. zero {@link Tables#RAW_CONTACTS}
+     * rows where {@code raw_contacts.contact_id = contacts._id AND raw_contacts.deleted = 0}).
+     * {@link ContactsProvider2#cleanupDanglingContacts} is responsible for deleting such orphan
+     * rows.
+     */
+    private long insertDanglingContact(SQLiteDatabase db) {
+        ContentValues values = new ContentValues();
+        values.put(ContactsContract.Contacts.STARRED, 0);
+        long contactId = db.insert(Tables.CONTACTS, null, values);
+        assertTrue("Failed to insert dangling contact", contactId > 0);
+        return contactId;
+    }
+
+    /**
+     * Creates a contact whose associated raw contact has {@code deleted = 1}, making the parent
+     * aggregate contact in {@link Tables#CONTACTS} dangling.
+     */
+    private long insertContactWithDeletedRawContact(SQLiteDatabase db) {
+        long rawContactId =
+                RawContactUtil.createRawContactWithName(mResolver, "Deleted", "RawContact");
+        long contactId = queryContactId(rawContactId);
+        ContentValues values = new ContentValues();
+        values.put(ContactsContract.RawContacts.DELETED, 1);
+        db.update(
+                Tables.RAW_CONTACTS,
+                values,
+                ContactsContract.RawContacts._ID + " = ?",
+                new String[] {String.valueOf(rawContactId)});
+        return contactId;
+    }
+
+    private void assertContactDeleted(long contactId) {
+        try (Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(
+                                ContactsContract.Contacts.CONTENT_URI, contactId),
+                        null,
+                        null,
+                        null,
+                        null)) {
+            assertNotNull(c);
+            assertFalse("Contact should be deleted", c.moveToFirst());
+        }
+    }
+
+    private void assertContactExists(long contactId) {
+        try (Cursor c =
+                mResolver.query(
+                        ContentUris.withAppendedId(
+                                ContactsContract.Contacts.CONTENT_URI, contactId),
+                        null,
+                        null,
+                        null,
+                        null)) {
+            assertNotNull(c);
+            assertTrue("Contact should exist", c.moveToFirst());
+        }
+    }
+
+    private void populateExpiredLogs(SQLiteDatabase db, int count) {
+        long expiredTimestamp =
+                sMockClock.currentTimeMillis()
+                        - ContactsContract.DeletedContacts.DAYS_KEPT_MILLISECONDS
+                        - 10000;
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < count; i++) {
+                ContentValues values = new ContentValues();
+                values.put(ContactsContract.DeletedContacts.CONTACT_ID, 1000000 + i);
+                values.put(
+                        ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP,
+                        expiredTimestamp);
+                db.insert(Tables.DELETED_CONTACTS, null, values);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private void populateFreshLogs(SQLiteDatabase db, int count) {
+        long now = sMockClock.currentTimeMillis();
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < count; i++) {
+                ContentValues values = new ContentValues();
+                values.put(ContactsContract.DeletedContacts.CONTACT_ID, 2000000 + i);
+                values.put(ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP, now);
+                db.insert(Tables.DELETED_CONTACTS, null, values);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private long countLogs(SQLiteDatabase db) {
+        return DatabaseUtils.queryNumEntries(db, Tables.DELETED_CONTACTS);
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDanglingCleanup_enabled_cleanupSuccess() {
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        long contactId = insertDanglingContact(db);
+        getContactsProvider().cleanupDanglingContacts();
+        assertContactDeleted(contactId);
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDanglingCleanup_enabled_rawContactDeleted_cleanupSuccess() {
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        long contactId = insertContactWithDeletedRawContact(db);
+        getContactsProvider().cleanupDanglingContacts();
+        assertContactDeleted(contactId);
+    }
+
+    @Test
+    @DisableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDanglingCleanup_disabled_cleanupSuccess() {
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        long contactId = insertDanglingContact(db);
+        getContactsProvider().cleanupDanglingContacts();
+        assertContactDeleted(contactId);
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDanglingCleanup_enabled_noDanglingNoDeletion() {
+        long rawContactId = RawContactUtil.createRawContactWithName(mResolver, "John", "Doe");
+        long contactId = queryContactId(rawContactId);
+        getContactsProvider().cleanupDanglingContacts();
+        assertContactExists(contactId);
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDeleteOldLogs_enabled_underBatchLimit() {
+        sMockClock.install();
+        sMockClock.setCurrentTimeMillis(System.currentTimeMillis());
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        populateExpiredLogs(db, 2);
+        DeletedContactsTableUtil.deleteOldLogs(db, TEST_BATCH_SIZE_LARGE);
+        assertEquals(0, countLogs(db));
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDeleteOldLogs_enabled_overBatchLimit() {
+        sMockClock.install();
+        sMockClock.setCurrentTimeMillis(System.currentTimeMillis());
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        populateExpiredLogs(db, TEST_LOG_COUNT);
+        DeletedContactsTableUtil.deleteOldLogs(db, TEST_BATCH_SIZE_SMALL);
+        assertEquals(0, countLogs(db));
+    }
+
+    @Test
+    @DisableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDeleteOldLogs_disabled_cleanupSuccess() {
+        sMockClock.install();
+        sMockClock.setCurrentTimeMillis(System.currentTimeMillis());
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        populateExpiredLogs(db, TEST_LOG_COUNT);
+        DeletedContactsTableUtil.deleteOldLogs(db, TEST_BATCH_SIZE_SMALL);
+        assertEquals(0, countLogs(db));
+    }
+
+    @Test
+    @EnableFlags({Flags.FLAG_OPTIMIZE_LOW_RAM_DATABASE_OPS})
+    public void testDeleteOldLogs_enabled_noExpiredNoDeletion() {
+        sMockClock.install();
+        sMockClock.setCurrentTimeMillis(System.currentTimeMillis());
+        SQLiteDatabase db = getContactsProvider().getDatabaseHelper().getWritableDatabase();
+        populateFreshLogs(db, TEST_LOG_COUNT);
+        DeletedContactsTableUtil.deleteOldLogs(db, TEST_BATCH_SIZE_SMALL);
+        assertEquals(TEST_LOG_COUNT, countLogs(db));
     }
 }

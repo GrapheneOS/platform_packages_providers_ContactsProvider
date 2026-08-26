@@ -76,3 +76,13 @@ flag {
        purpose: PURPOSE_BUGFIX
    }
 }
+flag {
+    name: "optimize_low_ram_database_ops"
+    namespace: "profile_experiences"
+    description: "Optimize database operations including dangling contacts cleanup query, deleted contacts logs deletion, and background task retries to prevent lockups on low-RAM devices."
+    bug: "382602035"
+    metadata {
+        purpose: PURPOSE_BUGFIX
+    }
+}
+

@@ -20,13 +20,20 @@ import android.content.ContentValues;
 import android.database.sqlite.SQLiteDatabase;
 import android.provider.ContactsContract;
 
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.providers.contacts.ContactsDatabaseHelper;
+import com.android.providers.contacts.flags.Flags;
 import com.android.providers.contacts.util.Clock;
 
-/**
- * Methods for operating on the deleted_contacts table.
- */
+import com.google.common.base.Preconditions;
+
+import java.util.Objects;
+
+/** Methods for operating on the deleted_contacts table. */
 public class DeletedContactsTableUtil {
+
+    @VisibleForTesting public static final int DEFAULT_BATCH_SIZE = 500;
+    @VisibleForTesting public static final int MAX_TOTAL_DELETIONS = 50_000;
 
     /**
      * Create deleted_contacts tables and indexes.
@@ -69,13 +76,66 @@ public class DeletedContactsTableUtil {
      * @param db The database instance to use.
      */
     public static int deleteOldLogs(SQLiteDatabase db) {
+        return deleteOldLogs(db, DEFAULT_BATCH_SIZE);
+    }
 
-        long time = Clock.getInstance().currentTimeMillis() -
-                ContactsContract.DeletedContacts.DAYS_KEPT_MILLISECONDS;
+    /**
+     * Deletes old log records with a specified batch size.
+     *
+     * <p>When optimizeLowRamDatabaseOps() is enabled, performs deletion in chunked batches where
+     * each iteration executes within its own independent transaction boundary. This prevents
+     * Write-Ahead Log (WAL) bloat and yields database lock contention between chunks on low-RAM
+     * devices.
+     *
+     * @param db The database instance to use.
+     * @param batchSize Number of records to delete per batch.
+     */
+    @VisibleForTesting
+    public static int deleteOldLogs(SQLiteDatabase db, int batchSize) {
+        Objects.requireNonNull(db, "db must not be null");
+        Preconditions.checkArgument(batchSize > 0, "batchSize must be positive");
 
-        String[] args = new String[]{time + ""};
+        long time =
+                Clock.getInstance().currentTimeMillis()
+                        - ContactsContract.DeletedContacts.DAYS_KEPT_MILLISECONDS;
 
-        return db.delete(ContactsDatabaseHelper.Tables.DELETED_CONTACTS,
-                ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP + " < ?", args);
+        String[] args = new String[] {String.valueOf(time)};
+
+        if (Flags.optimizeLowRamDatabaseOps()) {
+            int totalDeleted = 0;
+            int deletedInBatch = batchSize;
+            // Filter by SQLite's unique ROWID instead of CONTACT_ID for logic correctness
+            String whereClause =
+                    "rowid IN ("
+                            + "SELECT rowid"
+                            + " FROM "
+                            + ContactsDatabaseHelper.Tables.DELETED_CONTACTS
+                            + " WHERE "
+                            + ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP
+                            + " < ?"
+                            + " LIMIT "
+                            + batchSize
+                            + ")";
+            while (deletedInBatch == batchSize && totalDeleted < MAX_TOTAL_DELETIONS) {
+                db.beginTransaction();
+                try {
+                    deletedInBatch =
+                            db.delete(
+                                    ContactsDatabaseHelper.Tables.DELETED_CONTACTS,
+                                    whereClause,
+                                    args);
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+                totalDeleted += deletedInBatch;
+            }
+            return totalDeleted;
+        } else {
+            return db.delete(
+                    ContactsDatabaseHelper.Tables.DELETED_CONTACTS,
+                    ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP + " < ?",
+                    args);
+        }
     }
 }
