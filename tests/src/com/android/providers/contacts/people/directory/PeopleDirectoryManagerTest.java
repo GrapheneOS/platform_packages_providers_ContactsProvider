@@ -33,10 +33,16 @@ import androidx.test.filters.SmallTest;
 
 import static com.android.providers.contacts.people.directory.PeopleDirectoryTestUtils.createPackageInfo;
 import static com.android.providers.contacts.people.directory.PeopleDirectoryTestUtils.createProviderInfo;
+import static com.google.common.truth.Truth.assertThat;
 
 import com.android.providers.contacts.ContactsMockPackageManager;
 import com.android.providers.contacts.RenamingDelegatingContext;
 import android.provider.PeopleContract;
+import android.provider.PeopleContract.Persons;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
+import com.android.providers.contacts.people.core.PeopleCacheDbHelper;
+import com.android.providers.contacts.people.core.PeopleModels;
+import com.android.providers.contacts.people.core.QueryParam;
 
 import com.google.common.collect.ImmutableList;
 import org.junit.After;
@@ -62,15 +68,21 @@ public class PeopleDirectoryManagerTest {
     public void setUp() {
         mRealContext = ApplicationProvider.getApplicationContext();
         mRenamingContext = new RenamingDelegatingContext(mRealContext, "test_");
+        mRenamingContext.deleteDatabase(PeopleDirectoryDbHelper.DATABASE_NAME);
+        mRenamingContext.deleteDatabase(PeopleCacheDbHelper.DATABASE_NAME);
+        PeopleCacheDao.resetInstance();
         mMockPackageManager = new ContactsMockPackageManager(mRealContext);
         mMockContext = new MockContext(mRenamingContext, mMockPackageManager);
-        mManager = new PeopleDirectoryManager(mMockContext);
+        PeopleCacheDao cacheDao = PeopleCacheDao.getInstance(mMockContext);
+        mManager = new PeopleDirectoryManager(mMockContext, cacheDao);
     }
 
     @After
     public void tearDown() {
-        // Clean up the test database
+        // Clean up the test databases
+        PeopleCacheDao.resetInstance();
         mRenamingContext.deleteDatabase(PeopleDirectoryDbHelper.DATABASE_NAME);
+        mRenamingContext.deleteDatabase(PeopleCacheDbHelper.DATABASE_NAME);
     }
 
     @Test
@@ -150,17 +162,13 @@ public class PeopleDirectoryManagerTest {
         mMockPackageManager.setInstalledPackages(
                 ImmutableList.of(
                         createPackageInfo("com.visible.pkg", "com.visible.auth", true),
-                        createPackageInfo("com.hidden.pkg", "com.hidden.auth", true)
-                ));
+                        createPackageInfo("com.hidden.pkg", "com.hidden.auth", true)));
         mManager.discoverAndSyncDirectories();
 
-        String[] projection =
-                new String[] {
-                    PeopleContract.Directory.PACKAGE_NAME
-                };
+        String[] projection = new String[] {PeopleContract.Directory.PACKAGE_NAME};
 
-        try (Cursor cursor = mManager.queryDirectoriesTable(
-                pkg -> "com.visible.pkg".equals(pkg), projection)) {
+        try (Cursor cursor =
+                mManager.queryDirectoriesTable(pkg -> "com.visible.pkg".equals(pkg), projection)) {
             assertNotNull(cursor);
             assertEquals(1, cursor.getCount());
             assertTrue(cursor.moveToFirst());
@@ -261,6 +269,71 @@ public class PeopleDirectoryManagerTest {
         List<PeopleDirectoryInfo> infos2 = mManager.getAllDirectoryInfos();
         assertEquals(1, infos2.size());
         assertDirectoryInfo("com.test.auth2", "com.test.pkg2", infos2.get(0));
+    }
+
+    @Test
+    public void testDiscoverAndSyncDirectories_purgesRemovedPackageCache() {
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(
+                        createPackageInfo("com.test.pkg1", "com.test.auth1", true),
+                        createPackageInfo("com.test.pkg2", "com.test.auth2", true)));
+        mManager.discoverAndSyncDirectories();
+        PeopleCacheDao cacheDao = PeopleCacheDao.getInstance(mMockContext);
+        List<PeopleModels.Person> personsPkg1 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "value1",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                "com.test.pkg1",
+                                "com.test.auth1"));
+        List<QueryParam> paramsPkg1 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+        cacheDao.cachePersonsQueryResult("com.test.pkg1", personsPkg1, paramsPkg1);
+        List<PeopleModels.Person> personsPkg2 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup2",
+                                "photo2",
+                                "Name 2",
+                                1,
+                                true,
+                                "value2",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                "com.test.pkg2",
+                                "com.test.auth2"));
+        List<QueryParam> paramsPkg2 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value2")));
+        cacheDao.cachePersonsQueryResult("com.test.pkg2", personsPkg2, paramsPkg2);
+        assertThat(
+                        cacheDao.getPersonsFromCache("com.test.pkg1", "com.test.auth1", paramsPkg1)
+                                .isPresent())
+                .isTrue();
+        assertThat(
+                        cacheDao.getPersonsFromCache("com.test.pkg2", "com.test.auth2", paramsPkg2)
+                                .isPresent())
+                .isTrue();
+
+        mMockPackageManager.setInstalledPackages(
+                ImmutableList.of(createPackageInfo("com.test.pkg2", "com.test.auth2", true)));
+        mManager.discoverAndSyncDirectories();
+
+        assertThat(
+                        cacheDao.getPersonsFromCache("com.test.pkg1", "com.test.auth1", paramsPkg1)
+                                .isPresent())
+                .isFalse();
+        assertThat(
+                        cacheDao.getPersonsFromCache("com.test.pkg2", "com.test.auth2", paramsPkg2)
+                                .isPresent())
+                .isTrue();
+
+        List<PeopleDirectoryInfo> dirs = mManager.getAllDirectoryInfos();
+        assertThat(dirs).hasSize(1);
+        assertThat(dirs.get(0).packageName()).isEqualTo("com.test.pkg2");
     }
 
     private void assertDirectoryInfo(

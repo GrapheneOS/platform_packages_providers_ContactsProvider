@@ -146,8 +146,8 @@ public class PeopleProviderDelegateTest {
 
         mContext = createIsolatedContext(targetContext);
 
-        mDirectoryManager = new PeopleDirectoryManager(mContext);
         mCacheDao = PeopleCacheDao.getInstance(mContext);
+        mDirectoryManager = new PeopleDirectoryManager(mContext, mCacheDao);
         mSingleDirectoryQuerier =
                 new SinglePeopleDirectoryQuerier(mContext, mDirectoryManager, mCacheDao);
         when(mMockNotificationDependencyManager.generateNotificationUri())

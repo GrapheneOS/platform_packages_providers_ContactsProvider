@@ -628,6 +628,132 @@ public class PeopleCacheDaoTest {
     }
 
     @Test
+    public void deletePackageData_singlePackage_removesTargetPackageDataAndPreservesOthers() {
+        String pkg1 = "com.example.pkg1";
+        String pkg2 = "com.example.pkg2";
+        String auth1 = "com.example.pkg1.people";
+        String auth2 = "com.example.pkg2.people";
+        List<PeopleModels.Person> personsPkg1 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "123456",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg1,
+                                auth1));
+        List<QueryParam> personParamsPkg1 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("123456")));
+        mCacheDao.cachePersonsQueryResult(pkg1, personsPkg1, personParamsPkg1);
+        List<PeopleModels.Group> groupsPkg1 =
+                List.of(
+                        new PeopleModels.Group(
+                                "group1",
+                                "Title 1",
+                                "group1",
+                                Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                pkg1,
+                                auth1));
+        List<QueryParam> groupParamsPkg1 =
+                List.of(new QueryParam(Groups.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("group1")));
+        mCacheDao.cacheGroupsQueryResult(pkg1, groupsPkg1, groupParamsPkg1);
+        List<PeopleModels.Person> personsPkg2 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup2",
+                                "photo2",
+                                "Name 2",
+                                1,
+                                true,
+                                "654321",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg2,
+                                auth2));
+        List<QueryParam> personParamsPkg2 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("654321")));
+        mCacheDao.cachePersonsQueryResult(pkg2, personsPkg2, personParamsPkg2);
+
+        // Delete package 1 data
+        mCacheDao.deletePackageData(pkg1);
+
+        // Verify pkg1 is evicted from cache
+        assertThat(mCacheDao.getPersonsFromCache(pkg1, auth1, personParamsPkg1).isPresent())
+                .isFalse();
+        assertThat(mCacheDao.getGroupsFromCache(pkg1, auth1, groupParamsPkg1).isPresent())
+                .isFalse();
+        // Verify pkg2 remains intact
+        Optional<List<PeopleModels.Person>> cachedPkg2 =
+                mCacheDao.getPersonsFromCache(pkg2, auth2, personParamsPkg2);
+        assertThat(cachedPkg2.isPresent()).isTrue();
+        assertThat(cachedPkg2.get()).hasSize(1);
+    }
+
+    @Test
+    public void deletePackageData_multiplePackages_removesAllTargetPackagesData() {
+        String pkg1 = "com.example.pkg1";
+        String pkg2 = "com.example.pkg2";
+        String pkg3 = "com.example.pkg3";
+        String auth1 = "com.example.pkg1.people";
+        String auth2 = "com.example.pkg2.people";
+        String auth3 = "com.example.pkg3.people";
+        List<PeopleModels.Person> personsPkg1 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "111",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg1,
+                                auth1));
+        List<QueryParam> params1 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("111")));
+        mCacheDao.cachePersonsQueryResult(pkg1, personsPkg1, params1);
+        List<PeopleModels.Person> personsPkg2 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup2",
+                                "photo2",
+                                "Name 2",
+                                1,
+                                true,
+                                "222",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg2,
+                                auth2));
+        List<QueryParam> params2 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("222")));
+        mCacheDao.cachePersonsQueryResult(pkg2, personsPkg2, params2);
+        List<PeopleModels.Person> personsPkg3 =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup3",
+                                "photo3",
+                                "Name 3",
+                                1,
+                                true,
+                                "333",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                pkg3,
+                                auth3));
+        List<QueryParam> params3 =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("333")));
+        mCacheDao.cachePersonsQueryResult(pkg3, personsPkg3, params3);
+
+        // Delete pkg1 and pkg2 in batch
+        mCacheDao.deletePackageData(List.of(pkg1, pkg2));
+
+        assertThat(mCacheDao.getPersonsFromCache(pkg1, auth1, params1).isPresent()).isFalse();
+        assertThat(mCacheDao.getPersonsFromCache(pkg2, auth2, params2).isPresent()).isFalse();
+        assertThat(mCacheDao.getPersonsFromCache(pkg3, auth3, params3).isPresent()).isTrue();
+    }
+
+    @Test
     public void getInstance_returnsSingleton() {
         // Ensure starting from clean state
         PeopleCacheDao.resetInstance();

@@ -24,6 +24,8 @@ import android.database.MatrixCursor;
 import android.util.Log;
 import android.provider.PeopleContract;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleModels;
 
 import com.android.providers.contacts.util.NeededForTesting;
@@ -50,14 +52,19 @@ public class PeopleDirectoryManager {
 
     private final Context mContext;
     private final PeopleDirectoryDao mPeopleDirectoryDao;
+    private final PeopleCacheDao mPeopleCacheDao;
 
     private volatile DirectoryInfoCache mCache = null;
     private final Object mLock = new Object();
 
     /** Creates a new instance of {@link PeopleDirectoryManager}. */
-    public PeopleDirectoryManager(Context context) {
+    @NeededForTesting
+    public PeopleDirectoryManager(
+            @NonNull Context context,
+            @NonNull PeopleCacheDao cacheDao) {
         mContext = context;
         mPeopleDirectoryDao = new PeopleDirectoryDao(new PeopleDirectoryDbHelper(context));
+        mPeopleCacheDao = cacheDao;
     }
 
     /** Discovers people directories installed on the device and syncs them to the database. */
@@ -65,6 +72,10 @@ public class PeopleDirectoryManager {
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(TAG, "Starting People Directory discovery");
         }
+        Set<String> oldPackages =
+                mPeopleDirectoryDao.getDirectoryInfos().stream()
+                        .map(PeopleDirectoryInfo::packageName)
+                        .collect(Collectors.toSet());
         List<ProviderInfo> peopleDirectories = discoverPeopleDirectories();
         List<String> discoveredPackages =
                 peopleDirectories.stream().map(p -> p.packageName).toList();
@@ -74,6 +85,12 @@ public class PeopleDirectoryManager {
                         + peopleDirectories.size()
                         + " People Directories: "
                         + discoveredPackages);
+        Set<String> removedPackages = new HashSet<>(oldPackages);
+        removedPackages.removeAll(discoveredPackages);
+        if (!removedPackages.isEmpty()) {
+            Log.i(TAG, "Purging cached data for removed packages: " + removedPackages);
+            mPeopleCacheDao.deletePackageData(removedPackages);
+        }
         mPeopleDirectoryDao.replaceAllDirectories(peopleDirectories);
         synchronized (mLock) {
             mCache = null;
