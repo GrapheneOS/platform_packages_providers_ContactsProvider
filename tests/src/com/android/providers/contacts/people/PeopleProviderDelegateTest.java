@@ -946,8 +946,8 @@ public class PeopleProviderDelegateTest {
         waitForDirectories(1);
 
         Bundle queryArgs =
-                new PeopleContract.Groups.Query.Builder()
-                        .addLookupQuery(TEST_PACKAGE_1, List.of("group-123"))
+                new PeopleContract.Persons.Query.Builder()
+                        .addGroupQuery(TEST_PACKAGE_1, List.of("group-123"))
                         .build();
 
         Bundle extras = new Bundle();

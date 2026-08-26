@@ -368,6 +368,13 @@ public class PeopleProviderDelegate {
             Log.w(TAG, "call() failed: query arguments bundle is null");
             throw new IllegalArgumentException("Query arguments bundle cannot be null");
         }
+        // Interaction query arguments are constructed via Persons.Query.Builder, which
+        // supports both individual person queries (addLookupQuery, addPhoneQuery,
+        // addEmailQuery) and group queries (addGroupQuery via
+        // SELECTION_TYPE_GROUP_LOOKUP_KEY). Validating against PeopleProviderUriType.PERSON
+        // is therefore sufficient to handle both person and group cases.
+        // This is because semantically, an interaction with persons filtered by a group lookup key,
+        // is equivalent to an interaction with the group itself.
         DirectoryQuery directoryQuery =
                 QueryArgsUtil.extractSingleDirectoryQuery(
                         queryArgs, PeopleProviderUriType.PERSON, pkg -> true);
@@ -403,11 +410,7 @@ public class PeopleProviderDelegate {
 
         PendingIntent pendingIntent =
                 createSecureInteractionIntent(
-                        targetPackage,
-                        interactionType,
-                        queryArgs,
-                        callingPackage,
-                        directoryQuery);
+                        targetPackage, interactionType, queryArgs, callingPackage, directoryQuery);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(
                     TAG,
@@ -471,8 +474,8 @@ public class PeopleProviderDelegate {
     }
 
     /**
-     * Generates a deterministic canonical identifier string for an interaction request.
-     * Setting this on {@link Intent#setIdentifier(String)} ensures that {@link Intent#filterEquals}
+     * Generates a deterministic canonical identifier string for an interaction request. Setting
+     * this on {@link Intent#setIdentifier(String)} ensures that {@link Intent#filterEquals}
      * distinguishes requests for different contacts, interaction types, and calling apps, while
      * allowing ActivityManagerService to reuse cached {@link PendingIntent} tokens for identical
      * requests.
