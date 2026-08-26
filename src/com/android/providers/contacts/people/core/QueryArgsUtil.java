@@ -26,6 +26,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,31 +91,26 @@ public final class QueryArgsUtil {
 
     /**
      * Processes {@code queryArgs} and returns a list of {@link DirectoryQuery} objects for packages
-     * satisfying {@code isPackageValid}. Returns {@code null} if {@code queryArgs} is invalid or no
-     * package satisfies {@code isPackageValid}.
+     * satisfying {@code isPackageValid}. Returns an empty list if no package satisfies {@code
+     * isPackageValid}.
      *
      * @param queryArgs The Bundle containing the query arguments.
      * @param uriType The URI type to validate query selection parameters against.
      * @param isPackageValid Predicate to filter target directory packages.
-     * @return List of matching directory queries, or null if queryArgs is invalid or no targets
-     *     match.
+     * @return Non-null list of matching directory queries (empty if no targets match).
+     * @throws IllegalArgumentException if {@code queryArgs} is null or contains malformed
+     *     subqueries.
      */
     @NeededForTesting
-    @Nullable
+    @NonNull
     public static List<DirectoryQuery> extractDirectoryQueries(
             @Nullable Bundle queryArgs,
             @NonNull PeopleProviderUriType uriType,
             @NonNull Predicate<String> isPackageValid) {
-        if (queryArgs == null || uriType == null || isPackageValid == null) {
-            return null;
-        }
+        Objects.requireNonNull(uriType, "uriType cannot be null");
+        Objects.requireNonNull(isPackageValid, "isPackageValid cannot be null");
 
-        List<SubQuery> subQueries;
-        try {
-            subQueries = SubQuery.fromQueryArgsBundle(queryArgs, uriType.toInternal());
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        List<SubQuery> subQueries = SubQuery.fromQueryArgsBundle(queryArgs, uriType.toInternal());
 
         Map<String, List<QueryParam>> queryParamsByPkg = subQueriesToMap(subQueries);
         List<DirectoryQuery> result = new ArrayList<>();
@@ -124,28 +120,36 @@ public final class QueryArgsUtil {
                 result.add(DirectoryQuery.of(pkg, uriType, entry.getValue()));
             }
         }
-        return result.isEmpty() ? null : result;
+        return Collections.unmodifiableList(result);
     }
 
     /**
-     * Extracts a single {@link DirectoryQuery} from {@code queryArgs} if it contains queries
-     * targeting exactly one package and that package satisfies {@code isPackageValid}.
+     * Extracts a single {@link DirectoryQuery} from {@code queryArgs} targeting exactly one
+     * package that satisfies {@code isPackageValid}.
      *
      * @param queryArgs The Bundle containing the query arguments.
      * @param uriType The URI type to validate query selection parameters against.
      * @param isPackageValid Predicate to filter target directory packages.
-     * @return The single directory query, or null if queryArgs is invalid or produces not exactly 1
-     *     query.
+     * @return The single matching directory query.
+     * @throws IllegalArgumentException if {@code queryArgs} is null, contains malformed
+     *     subqueries, does not target any valid directory package, or targets multiple directory
+     *     packages.
      */
     @NeededForTesting
-    @Nullable
+    @NonNull
     public static DirectoryQuery extractSingleDirectoryQuery(
             @Nullable Bundle queryArgs,
             @NonNull PeopleProviderUriType uriType,
             @NonNull Predicate<String> isPackageValid) {
         List<DirectoryQuery> queries = extractDirectoryQueries(queryArgs, uriType, isPackageValid);
-        if (queries == null || queries.size() != 1) {
-            return null;
+        if (queries.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Query arguments did not resolve to any valid directory package");
+        }
+        if (queries.size() > 1) {
+            throw new IllegalArgumentException(
+                    "Query arguments must target exactly one directory, but found "
+                            + queries.size());
         }
         return queries.get(0);
     }

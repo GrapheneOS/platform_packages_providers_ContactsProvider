@@ -246,7 +246,7 @@ public class PeopleProviderDelegate {
             List<DirectoryQuery> directoryQueries =
                     QueryArgsUtil.extractDirectoryQueries(queryArgs, type, isPackageValid);
 
-            if (directoryQueries == null || directoryQueries.isEmpty()) {
+            if (directoryQueries.isEmpty()) {
                 Log.w(TAG, "No matching directories or queries");
                 String[] actualProjection = projection;
                 if (actualProjection == null) {
@@ -322,10 +322,6 @@ public class PeopleProviderDelegate {
             DirectoryQuery query =
                     QueryArgsUtil.extractSingleDirectoryQuery(
                             extras, uriType, callingPackage::equals);
-            if (query == null) {
-                Log.e(TAG, "Invalid directory query in refresh extras");
-                return false;
-            }
             mOrchestrator.requestTargetedSync(
                     query,
                     /* isTriggeredByNewCallLog= */ false,
@@ -368,14 +364,6 @@ public class PeopleProviderDelegate {
         DirectoryQuery directoryQuery =
                 QueryArgsUtil.extractSingleDirectoryQuery(
                         queryArgs, PeopleProviderUriType.PERSON, pkg -> true);
-        if (directoryQuery == null) {
-            IllegalArgumentException e =
-                    new IllegalArgumentException(
-                            "Query request lists cannot be empty and must contain exactly one"
-                                    + " subquery");
-            Log.w(TAG, "call() failed: failed to extract target package from query args", e);
-            throw e;
-        }
         String targetPackage = directoryQuery.getPackageName();
 
         // Enforce package visibility
