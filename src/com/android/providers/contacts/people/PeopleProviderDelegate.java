@@ -35,7 +35,6 @@ import android.os.CancellationSignal;
 import android.os.Trace;
 import android.permission.flags.Flags;
 import android.provider.PeopleContract;
-import android.util.IndentingPrintWriter;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.DirectoryQuery;
@@ -43,7 +42,6 @@ import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
-import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
@@ -84,6 +82,7 @@ public class PeopleProviderDelegate {
 
     private BroadcastReceiver mPackageChangeReceiver;
     private PeopleChangeObserver mChangeObserver;
+    private final PeopleDumpsysHelper mDumpsysHelper;
 
     /**
      * Constructor for PeopleProviderDelegate. All major dependencies are passed in to allow full
@@ -110,6 +109,13 @@ public class PeopleProviderDelegate {
         mDirectoryExecutor = directoryExecutor;
         mDiscoverDirectoriesDebounceDelayMsSupplier = discoverDirectoriesDebounceDelayMsSupplier;
         mContentChangesDebounceMsSupplier = contentChangesDebounceMsSupplier;
+        mDumpsysHelper =
+                new PeopleDumpsysHelper(
+                        context,
+                        directoryManager,
+                        singleDirectoryQuerier,
+                        orchestrator,
+                        directoryExecutor);
     }
 
     public boolean onCreate() {
@@ -530,22 +536,6 @@ public class PeopleProviderDelegate {
 
     /** Dumps People Provider internal state for bug reports and dumpsys. */
     public void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
-        IndentingPrintWriter ipw = new IndentingPrintWriter(writer, "  ");
-        ipw.println("PEOPLE PROVIDER (com.android.people):");
-        ipw.increaseIndent();
-
-        ipw.println("Registered People Directories:");
-        ipw.increaseIndent();
-        List<PeopleDirectoryInfo> dirs = mDirectoryManager.getAllDirectoryInfos();
-        if (dirs.isEmpty()) {
-            ipw.println("(none)");
-        } else {
-            for (PeopleDirectoryInfo dir : dirs) {
-                ipw.printf(
-                        "id=%d pkg=%s authority=%s\n",
-                        dir.id(), dir.packageName(), dir.authority());
-            }
-        }
-        ipw.decreaseIndent();
+        mDumpsysHelper.dump(fd, writer, args);
     }
 }
