@@ -17,6 +17,8 @@ package com.android.providers.contacts.people.maintenance;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import android.os.SystemClock;
+
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
 
@@ -94,7 +96,7 @@ public class PeopleMaintenancePolicyTest {
         mPolicy.evaluatePackageSync(pkg, true);
 
         Map<String, Long> tracker = getRefreshTracker();
-        long staleTime = System.currentTimeMillis()
+        long staleTime = SystemClock.elapsedRealtime()
                 - PeopleProviderDefaults.REFRESH_COOLDOWN_MS - 1000;
         tracker.put(pkg, staleTime);
 
