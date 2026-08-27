@@ -133,6 +133,48 @@ public class PeopleCacheDaoTest {
     }
 
     @Test
+    public void cachePersonsQueryResult_lookupKeyNegativeHit_populatedViaPhone_returnsPerson() {
+        List<QueryParam> lookupParams =
+                List.of(
+                        new QueryParam(
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("lookup1")));
+        mCacheDao.cachePersonsQueryResult(PKG, List.of(), lookupParams);
+
+        // Person with 'lookup1' is populated via a phone query
+        PeopleModels.Person person =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "Name 1",
+                        1,
+                        true,
+                        "value1",
+                        Persons.Query.SELECTION_TYPE_PHONE,
+                        PKG,
+                        AUTHORITY);
+        List<QueryParam> phoneParams =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+        mCacheDao.cachePersonsQueryResult(PKG, List.of(person), phoneParams);
+
+        // Querying for lookup key should return the person, without duplicate empty rows
+        Optional<List<PeopleModels.Person>> cached =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, lookupParams);
+        assertThat(cached.isPresent()).isTrue();
+        assertThat(cached.get())
+                .containsExactly(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "lookup1",
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                PKG,
+                                AUTHORITY));
+    }
+
+    @Test
     public void cachePersonsQueryResult_lookupKeyUpsert_preservesExistingPersonIdAndJunctions() {
         // Seed phone query mapping for lookup_key 'lookup1'
         List<PeopleModels.Person> initialPersons =

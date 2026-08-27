@@ -31,7 +31,7 @@ import com.android.providers.contacts.util.NeededForTesting;
 public class PeopleCacheDbHelper extends SQLiteOpenHelper {
     private static final String TAG = "PeopleCacheDbHelper";
 
-    public static final int DATABASE_VERSION = 4;
+    public static final int DATABASE_VERSION = 5;
     public static final String DATABASE_NAME = "people_cache.db";
     public static final String PERSON_CACHE_VIEW_NAME = "person_cache_view";
     public static final String GROUP_CACHE_VIEW_NAME = "group_cache_view";
@@ -235,6 +235,43 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                     + ")"
                     + ")";
 
+    /**
+     * SQL statement to create the {@code person_cache_view} SQLite view.
+     *
+     * <p>Compiles to:
+     * <pre>{@code
+     * CREATE VIEW person_cache_view AS
+     * SELECT p.lookup_key AS "lookup_key",
+     *        p.photo_uri AS "photo_uri",
+     *        p.display_name AS "display_name",
+     *        p.capability AS "capability",
+     *        p.is_known AS "is_known",
+     *        q.query_value AS "android:query-arg-selection-value",
+     *        q.query_type AS "android:query-arg-selection-type",
+     *        q.package_name AS "package_name",
+     *        q.last_updated AS "last_updated"
+     * FROM person_queries q
+     * LEFT JOIN person_query_results qr ON q._id = qr.query_id
+     * LEFT JOIN persons p ON qr.person_id = p._id
+     * WHERE q.query_type != 'selection-type-lookup-key'
+     *    OR NOT EXISTS (
+     *        SELECT 1 FROM persons p2
+     *        WHERE p2.package_name = q.package_name
+     *          AND p2.lookup_key = q.query_value
+     *    )
+     * UNION ALL
+     * SELECT p.lookup_key AS "lookup_key",
+     *        p.photo_uri AS "photo_uri",
+     *        p.display_name AS "display_name",
+     *        p.capability AS "capability",
+     *        p.is_known AS "is_known",
+     *        p.lookup_key AS "android:query-arg-selection-value",
+     *        'selection-type-lookup-key' AS "android:query-arg-selection-type",
+     *        p.package_name AS "package_name",
+     *        p.last_updated AS "last_updated"
+     * FROM persons p
+     * }</pre>
+     */
     @VisibleForTesting
     static final String SQL_CREATE_PERSON_CACHE_VIEW =
             """
@@ -251,6 +288,12 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
             FROM %s q
             LEFT JOIN %s qr ON q.%s = qr.%s
             LEFT JOIN %s p ON qr.%s = p.%s
+            WHERE q.%s != '%s'
+               OR NOT EXISTS (
+                   SELECT 1 FROM %s p2
+                   WHERE p2.%s = q.%s
+                     AND p2.%s = q.%s
+               )
             UNION ALL
             SELECT p.%s AS "%s",
                    p.%s AS "%s",
@@ -292,6 +335,14 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             PersonEntry.TABLE_NAME,
                             PersonQueryResultEntry.COLUMN_NAME_PERSON_ID,
                             PersonEntry._ID,
+                            // WHERE clause:
+                            PersonQueryEntry.COLUMN_NAME_QUERY_TYPE,
+                            PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            PersonEntry.TABLE_NAME,
+                            PersonEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME,
+                            PersonEntry.COLUMN_NAME_LOOKUP_KEY,
+                            PersonQueryEntry.COLUMN_NAME_QUERY_VALUE,
 
                             // Branch 2: SELECT
                             PersonEntry.COLUMN_NAME_LOOKUP_KEY,
@@ -315,6 +366,37 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             // Branch 2: FROM
                             PersonEntry.TABLE_NAME);
 
+    /**
+     * SQL statement to create the {@code group_cache_view} SQLite view.
+     *
+     * <p>Compiles to:
+     * <pre>{@code
+     * CREATE VIEW group_cache_view AS
+     * SELECT g.group_lookup_key AS "lookup_key",
+     *        g.title AS "display_name",
+     *        q.query_value AS "android:query-arg-selection-value",
+     *        q.query_type AS "android:query-arg-selection-type",
+     *        q.package_name AS "package_name",
+     *        q.last_updated AS "last_updated"
+     * FROM group_queries q
+     * LEFT JOIN groups g ON q.package_name = g.package_name
+     *         AND q.query_value = g.group_lookup_key
+     * WHERE q.query_type != 'selection-type-lookup-key'
+     *    OR NOT EXISTS (
+     *        SELECT 1 FROM groups g2
+     *        WHERE g2.package_name = q.package_name
+     *          AND g2.group_lookup_key = q.query_value
+     *    )
+     * UNION ALL
+     * SELECT g.group_lookup_key AS "lookup_key",
+     *        g.title AS "display_name",
+     *        g.group_lookup_key AS "android:query-arg-selection-value",
+     *        'selection-type-lookup-key' AS "android:query-arg-selection-type",
+     *        g.package_name AS "package_name",
+     *        g.last_updated AS "last_updated"
+     * FROM groups g
+     * }</pre>
+     */
     @VisibleForTesting
     static final String SQL_CREATE_GROUP_CACHE_VIEW =
             """
@@ -328,7 +410,12 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
             FROM %s q
             LEFT JOIN %s g ON q.%s = g.%s
                     AND q.%s = g.%s
-            WHERE g.%s IS NULL OR q.%s != '%s'
+            WHERE q.%s != '%s'
+               OR NOT EXISTS (
+                   SELECT 1 FROM %s g2
+                   WHERE g2.%s = q.%s
+                     AND g2.%s = q.%s
+               )
             UNION ALL
             SELECT g.%s AS "%s",
                    g.%s AS "%s",
@@ -359,9 +446,13 @@ public class PeopleCacheDbHelper extends SQLiteOpenHelper {
                             GroupQueryEntry.COLUMN_NAME_QUERY_VALUE,
                             GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
                             // WHERE clause:
-                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
                             GroupQueryEntry.COLUMN_NAME_QUERY_TYPE,
                             PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                            GroupEntry.TABLE_NAME,
+                            GroupEntry.COLUMN_NAME_PACKAGE_NAME,
+                            GroupQueryEntry.COLUMN_NAME_PACKAGE_NAME,
+                            GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
+                            GroupQueryEntry.COLUMN_NAME_QUERY_VALUE,
                             // Bottom half:
                             GroupEntry.COLUMN_NAME_GROUP_LOOKUP_KEY,
                             PeopleContract.Groups.LOOKUP_KEY,

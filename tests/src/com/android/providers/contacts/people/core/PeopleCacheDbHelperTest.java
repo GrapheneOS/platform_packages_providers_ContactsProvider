@@ -70,6 +70,12 @@ public class PeopleCacheDbHelperTest {
                 FROM person_queries q
                 LEFT JOIN person_query_results qr ON q._id = qr.query_id
                 LEFT JOIN persons p ON qr.person_id = p._id
+                WHERE q.query_type != 'selection-type-lookup-key'
+                   OR NOT EXISTS (
+                       SELECT 1 FROM persons p2
+                       WHERE p2.package_name = q.package_name
+                         AND p2.lookup_key = q.query_value
+                   )
                 UNION ALL
                 SELECT p.lookup_key AS "lookup_key",
                        p.photo_uri AS "photo_uri",
@@ -100,7 +106,12 @@ public class PeopleCacheDbHelperTest {
                 FROM group_queries q
                 LEFT JOIN groups g ON q.package_name = g.package_name
                         AND q.query_value = g.group_lookup_key
-                WHERE g.group_lookup_key IS NULL OR q.query_type != 'selection-type-lookup-key'
+                WHERE q.query_type != 'selection-type-lookup-key'
+                   OR NOT EXISTS (
+                       SELECT 1 FROM groups g2
+                       WHERE g2.package_name = q.package_name
+                         AND g2.group_lookup_key = q.query_value
+                   )
                 UNION ALL
                 SELECT g.group_lookup_key AS "lookup_key",
                        g.title AS "display_name",
@@ -157,6 +168,34 @@ public class PeopleCacheDbHelperTest {
                         null)) {
             assertThat(c).isNotNull();
             assertThat(c.getCount()).isEqualTo(0); // No records yet, but schema is valid
+        }
+    }
+
+    @Test
+    public void testPersonCacheView_whenPersonExists_noDuplicateNullRowForLookupKey() {
+        SQLiteDatabase db = mDbHelper.getWritableDatabase();
+        db.execSQL(
+                "INSERT INTO person_queries (package_name, query_type, query_value, last_updated) "
+                        + "VALUES ('com.example.app', 'selection-type-lookup-key', 'key1', 1000)");
+        db.execSQL(
+                "INSERT INTO persons (package_name, lookup_key, display_name, last_updated) "
+                        + "VALUES ('com.example.app', 'key1', 'Alice', 1000)");
+
+        try (Cursor c =
+                db.query(
+                        PeopleCacheDbHelper.PERSON_CACHE_VIEW_NAME,
+                        null,
+                        "\"package_name\" = ? AND \"android:query-arg-selection-type\" = ? "
+                                + "AND \"android:query-arg-selection-value\" = ?",
+                        new String[] {"com.example.app", "selection-type-lookup-key", "key1"},
+                        null,
+                        null,
+                        null)) {
+            assertThat(c).isNotNull();
+            assertThat(c.getCount()).isEqualTo(1);
+            assertThat(c.moveToFirst()).isTrue();
+            int lookupKeyIdx = c.getColumnIndex("lookup_key");
+            assertThat(c.getString(lookupKeyIdx)).isEqualTo("key1");
         }
     }
 }
