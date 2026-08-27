@@ -315,6 +315,22 @@ public class CallLogsReaderTest {
     }
 
     @Test
+    public void readLookupKeys_queriesContentUriWithVoipCalls() {
+        mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
+        mCallLogsReader.readLookupKeys(200, chunk -> {});
+        assertThat(mFakeProvider.getCapturedUri())
+                .isEqualTo(CallLog.Calls.CONTENT_URI_WITH_VOIP_CALLS);
+    }
+
+    @Test
+    public void readRecentVoipItems_queriesContentUriWithVoipCalls() {
+        mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
+        mCallLogsReader.readRecentVoipItems(5);
+        assertThat(mFakeProvider.getCapturedUri())
+                .isEqualTo(CallLog.Calls.CONTENT_URI_WITH_VOIP_CALLS);
+    }
+
+    @Test
     public void readRecentVoipItems_whenValidCursor_returnsLookupItems() {
         mFakeProvider.setCursor(
                 createCallLogCursor(
@@ -472,6 +488,7 @@ public class CallLogsReaderTest {
     }
 
     private static class FakeContentProvider extends ContentProvider {
+        private Uri mCapturedUri;
         private Cursor mCursor;
         private RuntimeException mException;
         private Bundle mCapturedQueryArgs;
@@ -488,6 +505,10 @@ public class CallLogsReaderTest {
             return mCapturedQueryArgs;
         }
 
+        Uri getCapturedUri() {
+            return mCapturedUri;
+        }
+
         @Override
         public boolean onCreate() {
             return true;
@@ -500,6 +521,7 @@ public class CallLogsReaderTest {
                 String selection,
                 String[] selectionArgs,
                 String sortOrder) {
+            mCapturedUri = uri;
             if (mException != null) throw mException;
             return mCursor;
         }
@@ -510,6 +532,7 @@ public class CallLogsReaderTest {
                 String[] projection,
                 Bundle queryArgs,
                 android.os.CancellationSignal cancellationSignal) {
+            mCapturedUri = uri;
             mCapturedQueryArgs = queryArgs;
             if (mException != null) throw mException;
             return mCursor;

@@ -94,7 +94,7 @@ public class CallLogsReader {
         if (chunkSize <= 0) {
             throw new IllegalArgumentException("chunkSize must be greater than 0");
         }
-        Uri uri = CallLog.Calls.CONTENT_URI;
+        Uri uri = CallLog.Calls.CONTENT_URI_WITH_VOIP_CALLS;
 
         Bundle queryArgs = new Bundle();
         queryArgs.putStringArray(
@@ -154,7 +154,7 @@ public class CallLogsReader {
      */
     @NeededForTesting
     public List<LookupItem> readRecentVoipItems(int limit) {
-        Uri uri = CallLog.Calls.CONTENT_URI;
+        Uri uri = CallLog.Calls.CONTENT_URI_WITH_VOIP_CALLS;
         Bundle queryArgs = new Bundle();
         queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, VOIP_CALL_LOG_SELECTION);
         queryArgs.putStringArray(
