@@ -48,9 +48,9 @@ public class CallLogsReader {
 
     private static final String VOIP_CALL_LOG_SELECTION =
             CallLog.Calls.CACHED_LOOKUP_URI
-                    + " IS NOT NULL AND "
-                    + CallLog.Calls.CACHED_LOOKUP_URI
-                    + " != '' AND "
+                    + " LIKE '%"
+                    + PeopleContract.AUTHORITY
+                    + "%' AND "
                     + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
                     + " IS NOT NULL AND "
                     + CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
@@ -58,10 +58,10 @@ public class CallLogsReader {
 
     private final ContentResolver mContentResolver;
 
-    private static final String PERSONS_PREFIX =
-            PeopleContract.Persons.CONTENT_LOOKUP_URI.toString() + "/";
-    private static final String GROUPS_PREFIX =
-            PeopleContract.Groups.CONTENT_LOOKUP_URI.toString() + "/";
+    private static final String PERSONS_LOOKUP_PATH_PREFIX =
+            PeopleContract.Persons.CONTENT_LOOKUP_URI.getPath() + "/";
+    private static final String GROUPS_LOOKUP_PATH_PREFIX =
+            PeopleContract.Groups.CONTENT_LOOKUP_URI.getPath() + "/";
 
     /** Type of lookup key. */
     public enum LookupType {
@@ -231,14 +231,27 @@ public class CallLogsReader {
             return null;
         }
 
+        Uri uri = Uri.parse(cachedContactUriString);
+        if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+            return null;
+        }
+        if (!isPeopleProviderAuthority(uri.getAuthority())) {
+            return null;
+        }
+
+        String path = uri.getPath();
+        if (path == null) {
+            return null;
+        }
+
         LookupType type;
         String rawKey;
-        if (cachedContactUriString.startsWith(PERSONS_PREFIX)) {
+        if (path.startsWith(PERSONS_LOOKUP_PATH_PREFIX)) {
             type = LookupType.PERSON;
-            rawKey = cachedContactUriString.substring(PERSONS_PREFIX.length());
-        } else if (cachedContactUriString.startsWith(GROUPS_PREFIX)) {
+            rawKey = path.substring(PERSONS_LOOKUP_PATH_PREFIX.length());
+        } else if (path.startsWith(GROUPS_LOOKUP_PATH_PREFIX)) {
             type = LookupType.GROUP;
-            rawKey = cachedContactUriString.substring(GROUPS_PREFIX.length());
+            rawKey = path.substring(GROUPS_LOOKUP_PATH_PREFIX.length());
         } else {
             Log.w(TAG, "Could not parse lookup key from URI: " + cachedContactUriString);
             return null;
@@ -270,5 +283,13 @@ public class CallLogsReader {
         }
 
         return new LookupItem(type, lookupKey, packageName);
+    }
+
+    private static boolean isPeopleProviderAuthority(@Nullable String authority) {
+        if (authority == null) {
+            return false;
+        }
+        return authority.equals(PeopleContract.AUTHORITY)
+                || authority.endsWith("@" + PeopleContract.AUTHORITY);
     }
 }
