@@ -26,6 +26,7 @@ import static com.android.providers.contacts.flags.Flags.cp2SyncSearchIndexFlag;
 import static com.android.providers.contacts.flags.Flags.directoryProviderQueryPermissionCheck;
 import static com.android.providers.contacts.flags.Flags.disableCp2AccountMoveFlag;
 import static com.android.providers.contacts.flags.Flags.logCallMethod;
+import static com.android.providers.contacts.flags.Flags.optimizeLowRamDatabaseOps;
 import static com.android.providers.contacts.flags.Flags.restrictPiiDataUriColumns;
 import static com.android.providers.contacts.util.PhoneAccountHandleMigrationUtils.TELEPHONY_COMPONENT_NAME;
 
@@ -212,8 +213,6 @@ import com.android.providers.contacts.util.PccUtils;
 import com.android.providers.contacts.util.UserUtils;
 import com.android.vcard.VCardComposer;
 import com.android.vcard.VCardConfig;
-
-import libcore.io.IoUtils;
 
 import com.google.android.collect.Lists;
 import com.google.android.collect.Maps;
@@ -1897,12 +1896,17 @@ public class ContactsProvider2 extends AbstractContactsProvider
         mReadAccessLatch = new CountDownLatch(1);
         mWriteAccessLatch = new CountDownLatch(1);
 
-        mTaskScheduler = new ContactsTaskScheduler(getClass().getSimpleName()) {
-            @Override
-            public void onPerformTask(int taskId, Object arg) {
-                performBackgroundTask(taskId, arg);
-            }
-        };
+        mTaskScheduler =
+                new ContactsTaskScheduler(getClass().getSimpleName()) {
+                    @Override
+                    public void onPerformTask(int taskId, Object arg) {
+                        if (optimizeLowRamDatabaseOps()) {
+                            performWithRetry(taskId, arg, () -> performBackgroundTask(taskId, arg));
+                        } else {
+                            performBackgroundTask(taskId, arg);
+                        }
+                    }
+                };
 
         // Set up the sub-provider for handling profiles.
         mProfileProvider = newProfileProvider();
@@ -2415,29 +2419,59 @@ public class ContactsProvider2 extends AbstractContactsProvider
         }
     }
 
+    /**
+     * Cleans up dangling contacts whose _id doesn't have a non-deleted raw_contact_id linked.
+     *
+     * <p>When optimizeLowRamDatabaseOps() is enabled, uses a correlated NOT EXISTS clause instead
+     * of NOT IN. This allows SQLite to perform an index anti-join without materializing the entire
+     * subquery in memory, preventing lock contention and out-of-memory spikes on low-RAM devices.
+     */
     @VisibleForTesting
     protected void cleanupDanglingContacts() {
-      // Dangling contacts are the contacts whose _id doesn't have a raw_contact_id linked with.
-      String danglingContactsSelection =
-          Contacts._ID
-              + " NOT IN (SELECT "
-              + RawContacts.CONTACT_ID
-              + " FROM "
-              + Tables.RAW_CONTACTS
-              + " WHERE "
-              + RawContacts.DELETED
-              + " = 0)";
-      int danglingContactsCount =
-          mDbHelper
-              .get()
-              .getWritableDatabase()
-              .delete(Tables.CONTACTS, danglingContactsSelection, /* selectionArgs= */ null);
-      LogFields.Builder logBuilder =
-          LogFields.Builder.aLogFields()
-              .setTaskType(LogUtils.TaskType.DANGLING_CONTACTS_CLEANUP_TASK)
-              .setResultCount(danglingContactsCount);
-      LogUtils.log(logBuilder.build());
-      Log.v(TAG, danglingContactsCount + " Dangling Contacts have been cleaned up.");
+        // Dangling contacts are the contacts whose _id doesn't have a raw_contact_id linked with.
+        final String danglingContactsSelection;
+        if (optimizeLowRamDatabaseOps()) {
+            danglingContactsSelection =
+                    "NOT EXISTS (SELECT 1 FROM "
+                            + Tables.RAW_CONTACTS
+                            + " WHERE "
+                            + Tables.RAW_CONTACTS
+                            + "."
+                            + RawContacts.CONTACT_ID
+                            + " = "
+                            + Tables.CONTACTS
+                            + "."
+                            + Contacts._ID
+                            + " AND "
+                            + Tables.RAW_CONTACTS
+                            + "."
+                            + RawContacts.DELETED
+                            + " = 0)";
+        } else {
+            danglingContactsSelection =
+                    Contacts._ID
+                            + " NOT IN (SELECT "
+                            + RawContacts.CONTACT_ID
+                            + " FROM "
+                            + Tables.RAW_CONTACTS
+                            + " WHERE "
+                            + RawContacts.DELETED
+                            + " = 0)";
+        }
+        int danglingContactsCount =
+                mDbHelper
+                        .get()
+                        .getWritableDatabase()
+                        .delete(
+                                Tables.CONTACTS,
+                                danglingContactsSelection,
+                                /* selectionArgs= */ null);
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setTaskType(LogUtils.TaskType.DANGLING_CONTACTS_CLEANUP_TASK)
+                        .setResultCount(danglingContactsCount);
+        LogUtils.log(logBuilder.build());
+        Log.v(TAG, danglingContactsCount + " Dangling Contacts have been cleaned up.");
     }
 
     @Override
@@ -10528,9 +10562,12 @@ public class ContactsProvider2 extends AbstractContactsProvider
                             insertValues.put(Photo.PHOTO_FILE_ID, photoFileId);
                         }
                         insertValues.put(Photo.PHOTO, processor.getThumbnailPhotoBytes());
-                        insert(RawContacts.CONTENT_URI.buildUpon()
-                                .appendPath(String.valueOf(mRawContactId))
-                                .appendPath(RawContacts.Data.CONTENT_DIRECTORY).build(),
+                        insert(
+                                RawContacts.CONTENT_URI
+                                        .buildUpon()
+                                        .appendPath(String.valueOf(mRawContactId))
+                                        .appendPath(RawContacts.Data.CONTENT_DIRECTORY)
+                                        .build(),
                                 insertValues);
                     }
 
@@ -10538,15 +10575,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
             } catch (IOException e) {
                 throw new RuntimeException(e);
             } finally {
-                IoUtils.closeQuietly(is);
+                libcore.io.IoUtils.closeQuietly(is);
             }
             return null;
         }
     }
 
     /**
-     * Returns an {@link AssetFileDescriptor} backed by the
-     * contents of the given {@link ByteArrayOutputStream}.
+     * Returns an {@link AssetFileDescriptor} backed by the contents of the given {@link
+     * ByteArrayOutputStream}.
      */
     private AssetFileDescriptor buildAssetFileDescriptor(ByteArrayOutputStream stream) {
         try {
@@ -10555,23 +10592,33 @@ public class ContactsProvider2 extends AbstractContactsProvider
             final ParcelFileDescriptor[] fds = ParcelFileDescriptor.createPipe();
             final FileDescriptor outFd = fds[1].getFileDescriptor();
 
-            AsyncTask<Object, Object, Object> task = new AsyncTask<Object, Object, Object>() {
-                @Override
-                protected Object doInBackground(Object... params) {
-                    try (FileOutputStream fout = new FileOutputStream(outFd)) {
-                        fout.write(stream.toByteArray());
-                    } catch (IOException|RuntimeException e) {
-                        Log.w(TAG, "Failure closing pipe", e);
-                    }
-                    IoUtils.closeQuietly(outFd);
-                    return null;
-                }
-            };
-            task.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, (Object[])null);
+            WriteStreamTask task = new WriteStreamTask(outFd, stream.toByteArray());
+            task.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, (Object[]) null);
 
             return makeAssetFileDescriptor(fds[0]);
         } catch (IOException e) {
             Log.w(TAG, "Problem writing stream into an ParcelFileDescriptor: " + e.toString());
+            return null;
+        }
+    }
+
+    private static class WriteStreamTask extends AsyncTask<Object, Object, Object> {
+        private final FileDescriptor mOutFd;
+        private final byte[] mBytes;
+
+        WriteStreamTask(FileDescriptor outFd, byte[] bytes) {
+            mOutFd = outFd;
+            mBytes = bytes;
+        }
+
+        @Override
+        protected Object doInBackground(Object... params) {
+            try (FileOutputStream fout = new FileOutputStream(mOutFd)) {
+                fout.write(mBytes);
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "Failure closing pipe", e);
+            }
+            libcore.io.IoUtils.closeQuietly(mOutFd);
             return null;
         }
     }
@@ -10585,16 +10632,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
     }
 
     /**
-     * Output {@link RawContacts} matching the requested selection in the vCard
-     * format to the given {@link OutputStream}. This method returns silently if
-     * any errors encountered.
+     * Output {@link RawContacts} matching the requested selection in the vCard format to the given
+     * {@link OutputStream}. This method returns silently if any errors encountered.
      */
     private void outputRawContactsAsVCard(
             Uri uri, OutputStream stream, String selection, String[] selectionArgs) {
 
         final Context context = this.getContext();
         int vcardconfig = VCardConfig.VCARD_TYPE_DEFAULT;
-        if(uri.getBooleanQueryParameter(Contacts.QUERY_PARAMETER_VCARD_NO_PHOTO, false)) {
+        if (uri.getBooleanQueryParameter(Contacts.QUERY_PARAMETER_VCARD_NO_PHOTO, false)) {
             vcardconfig |= VCardConfig.FLAG_REFRAIN_IMAGE_EXPORT;
         }
         final VCardComposer composer = new VCardComposer(context, vcardconfig, false);

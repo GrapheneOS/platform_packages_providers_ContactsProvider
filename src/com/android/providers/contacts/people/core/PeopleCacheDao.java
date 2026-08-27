@@ -573,6 +573,73 @@ public class PeopleCacheDao {
         }
     }
 
+    /**
+     * Deletes all cached data (persons, groups, queries) associated with the given package name.
+     *
+     * @param packageName the package name of the directory provider to delete.
+     */
+    @NeededForTesting
+    public void deletePackageData(@NonNull String packageName) {
+        deletePackageData(Collections.singleton(packageName));
+    }
+
+    /**
+     * Deletes all cached data (persons, groups, queries) associated with the given package names.
+     *
+     * @param packageNames the package names of the directory providers to delete.
+     */
+    @NeededForTesting
+    public void deletePackageData(@NonNull Collection<String> packageNames) {
+        if (packageNames.isEmpty()) {
+            return;
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "Deleting all cache data for packages: " + packageNames);
+        }
+        runInTransaction(
+                () -> {
+                    SQLiteDatabase db = mDbHelper.getWritableDatabase();
+                    for (String packageName : packageNames) {
+                        String[] selectionArgs = {packageName};
+                        int deletedPersonQueries =
+                                db.delete(
+                                        PersonQueryEntry.TABLE_NAME,
+                                        PersonQueryEntry.COLUMN_NAME_PACKAGE_NAME + " = ?",
+                                        selectionArgs);
+                        int deletedPersons =
+                                db.delete(
+                                        PersonEntry.TABLE_NAME,
+                                        PersonEntry.COLUMN_NAME_PACKAGE_NAME + " = ?",
+                                        selectionArgs);
+                        int deletedGroupQueries =
+                                db.delete(
+                                        GroupQueryEntry.TABLE_NAME,
+                                        GroupQueryEntry.COLUMN_NAME_PACKAGE_NAME + " = ?",
+                                        selectionArgs);
+                        int deletedGroups =
+                                db.delete(
+                                        GroupEntry.TABLE_NAME,
+                                        GroupEntry.COLUMN_NAME_PACKAGE_NAME + " = ?",
+                                        selectionArgs);
+                        if (Log.isLoggable(TAG, Log.DEBUG)) {
+                            Log.d(
+                                    TAG,
+                                    "Deleted cache for package "
+                                            + packageName
+                                            + ": "
+                                            + deletedPersons
+                                            + " persons, "
+                                            + deletedPersonQueries
+                                            + " person queries, "
+                                            + deletedGroups
+                                            + " groups, "
+                                            + deletedGroupQueries
+                                            + " group queries.");
+                        }
+                    }
+                });
+    }
+
     /** Deletes all cache entries (persons, groups, queries) that are older than the given TTL. */
     @NeededForTesting
     public void deleteOutdatedCache(long ttlMillis) {

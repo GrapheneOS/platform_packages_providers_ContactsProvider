@@ -14,13 +14,13 @@
         {
             "name": "CtsPeopleProviderTestCases",
             "file_patterns": [
-                "(/|^)people/.*"
+                ".*people/.*"
             ]
         },
         {
             "name": "CtsPeopleProviderHostTestCases",
             "file_patterns": [
-                "(/|^)people/.*"
+                ".*people/.*"
             ]
         }
     ]

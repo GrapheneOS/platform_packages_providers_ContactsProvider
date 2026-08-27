@@ -26,16 +26,12 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.Log;
-
 import com.android.internal.annotations.GuardedBy;
 import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.MergedDirectoryQueries;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
-import com.android.providers.contacts.people.core.QueryParam;
-
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -172,11 +168,7 @@ public class PeopleMaintenanceScheduler {
         }
     }
 
-    /** Callback to notify the scheduler that a job has finished execution. */
-    public void notifyWorkFinished(
-            int jobId, @Nullable String packageName, @Nullable MergedDirectoryQueries targets) {
-        // TODO: b/461859503 - maybe this is a good place to notify URIs.
-    }
+
 
     private void drainBuffer(MergedDirectoryQueries buffer, boolean requireIdleAndCharging) {
         if (buffer == null || buffer.isEmpty()) return;
@@ -397,6 +389,14 @@ class MaintenanceWork {
             return null;
         }
         PeopleProviderUriType uriType = PeopleProviderUriType.valueOf(uriTypeName);
-        return QueryArgsUtil.extractSingleDirectoryQuery(queryArgs, uriType, pkg::equals);
+        try {
+            return QueryArgsUtil.extractSingleDirectoryQuery(queryArgs, uriType, pkg::equals);
+        } catch (IllegalArgumentException e) {
+            Log.w(
+                    PeopleMaintenanceScheduler.TAG,
+                    "Failed to extract directory query from intent: " + intent,
+                    e);
+            return null;
+        }
     }
 }

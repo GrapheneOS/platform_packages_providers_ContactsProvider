@@ -30,6 +30,7 @@ import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.android.providers.contacts.people.maintenance.PeopleMaintenanceOrchestrator;
+import com.google.common.base.Preconditions;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.Set;
@@ -146,8 +147,8 @@ public class PeopleProviderDelegateTest {
 
         mContext = createIsolatedContext(targetContext);
 
-        mDirectoryManager = new PeopleDirectoryManager(mContext);
         mCacheDao = PeopleCacheDao.getInstance(mContext);
+        mDirectoryManager = new PeopleDirectoryManager(mContext, mCacheDao);
         mSingleDirectoryQuerier =
                 new SinglePeopleDirectoryQuerier(mContext, mDirectoryManager, mCacheDao);
         when(mMockNotificationDependencyManager.generateNotificationUri())
@@ -396,7 +397,10 @@ public class PeopleProviderDelegateTest {
             throws Exception {
         startDelegate();
         Uri queryUri = PeopleContract.Persons.CONTENT_URI;
-        Bundle queryArgs = new PeopleContract.Persons.Query.Builder().build();
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery("com.unregistered.package", List.of("lookup-123"))
+                        .build();
 
         try (Cursor result =
                 mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, queryArgs, null)) {
@@ -409,17 +413,48 @@ public class PeopleProviderDelegateTest {
     }
 
     @Test
-    public void testQuery_nullQueryArgs_returnsEmptyCursorAndNoSyncRequest() throws Exception {
+    public void testQuery_nullQueryArgs_throwsIllegalArgumentException() {
         startDelegate();
         Uri queryUri = PeopleContract.Persons.CONTENT_URI;
 
-        try (Cursor result = mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, null, null)) {
-            assertThat(result).isNotNull();
-            assertThat(result.getCount()).isEqualTo(0);
-        }
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, null, null));
         verify(mOrchestrator, never())
                 .requestTargetedSync(any(MergedDirectoryQueries.class), anyBoolean(), anyBoolean());
         verify(mMockNotificationDependencyManager, never()).notifyDependents(any(), any());
+    }
+
+    @Test
+    public void testQuery_emptyQueryArgs_throwsIllegalArgumentException() {
+        startDelegate();
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle queryArgs = new PeopleContract.Persons.Query.Builder().build();
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, queryArgs, null));
+        verify(mOrchestrator, never())
+                .requestTargetedSync(any(MergedDirectoryQueries.class), anyBoolean(), anyBoolean());
+        verify(mMockNotificationDependencyManager, never()).notifyDependents(any(), any());
+    }
+
+    @Test
+    public void testQuery_malformedQueryArgs_throwsIllegalArgumentException() throws Exception {
+        startDelegate();
+        Uri queryUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle query = new Bundle();
+        query.putString(PeopleContract.QUERY_ARG_PACKAGE, TEST_PACKAGE_1);
+        // missing selection type
+        query.putStringArray(PeopleContract.QUERY_ARG_SELECTION_VALUE, new String[] {"val1"});
+
+        Bundle queryArgs = new Bundle();
+        queryArgs.putParcelableArrayList(
+                PeopleContract.QUERY_ARG_QUERIES, new ArrayList<>(List.of(query)));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> mDelegate.query(DEFAULT_CLIENT_PACKAGE, queryUri, null, queryArgs, null));
     }
 
     @Test
@@ -646,6 +681,29 @@ public class PeopleProviderDelegateTest {
     }
 
     @Test
+    public void testRefresh_unindexedDirectory_performsOnDemandDiscoveryAndSucceeds()
+            throws Exception {
+        startDelegate();
+        Preconditions.checkState(
+                mDirectoryManager.getDirectoryInfoByPackageName(TEST_PACKAGE_1) == null,
+                "TEST_PACKAGE_1 must not be indexed before setup");
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        when(mOrchestrator.requestPackageSync(eq(TEST_PACKAGE_1), anyBoolean())).thenReturn(true);
+        Preconditions.checkState(
+                mDirectoryManager.getDirectoryInfoByPackageName(TEST_PACKAGE_1) == null,
+                "DirectoryManager must not have indexed TEST_PACKAGE_1 before refresh call");
+
+        // Call refresh - should trigger on-demand discovery, index it, and succeed
+        boolean result =
+                mDelegate.refresh(
+                        TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, new Bundle(), null);
+
+        assertThat(result).isTrue();
+        assertThat(mDirectoryManager.getDirectoryInfoByPackageName(TEST_PACKAGE_1)).isNotNull();
+        verify(mOrchestrator).requestPackageSync(TEST_PACKAGE_1, true);
+    }
+
+    @Test
     public void testRefresh_noDependencyUriInExtras_returnsFalse() throws Exception {
         setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
         startDelegate();
@@ -656,6 +714,32 @@ public class PeopleProviderDelegateTest {
         boolean result =
                 mDelegate.refresh(TEST_PACKAGE_1, PeopleContract.Persons.CONTENT_URI, extras, null);
         assertThat(result).isFalse();
+    }
+
+    @Test
+    public void testRefresh_invalidTargetPackage_throwsIllegalArgumentException() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        Uri dependencyUri = PeopleContract.Persons.CONTENT_URI;
+        Bundle extras = new Bundle();
+        extras.putParcelable(PeopleContract.QUERY_ARG_DEPENDENCY_URI, dependencyUri);
+
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery("different.package", List.of("lookup-123"))
+                        .build();
+        extras.putAll(queryArgs);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        mDelegate.refresh(
+                                TEST_PACKAGE_1,
+                                PeopleContract.Persons.CONTENT_URI,
+                                extras,
+                                null));
     }
 
     @Test
@@ -862,8 +946,8 @@ public class PeopleProviderDelegateTest {
         waitForDirectories(1);
 
         Bundle queryArgs =
-                new PeopleContract.Groups.Query.Builder()
-                        .addLookupQuery(TEST_PACKAGE_1, List.of("group-123"))
+                new PeopleContract.Persons.Query.Builder()
+                        .addGroupQuery(TEST_PACKAGE_1, List.of("group-123"))
                         .build();
 
         Bundle extras = new Bundle();
@@ -1003,6 +1087,34 @@ public class PeopleProviderDelegateTest {
                                 PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
                                 null,
                                 extras));
+    }
+
+    @Test
+    public void testCall_multipleQueriesSamePackage_success() throws Exception {
+        setupFakePeopleDirectory(TEST_AUTHORITY_1, TEST_PACKAGE_1, null);
+        startDelegate();
+        waitForDirectories(1);
+
+        // Multiple subqueries targeting the same package
+        Bundle queryArgs =
+                new PeopleContract.Persons.Query.Builder()
+                        .addLookupQuery(TEST_PACKAGE_1, List.of("lookup-123"))
+                        .addPhoneQuery(TEST_PACKAGE_1, List.of("5550001"))
+                        .build();
+        Bundle extras = new Bundle();
+        extras.putString(
+                PeopleContract.Intents.EXTRA_PEOPLE_INTERACTION_TYPE,
+                PeopleContract.Intents.PEOPLE_INTERACTION_TYPE_VOICE);
+        extras.putParcelable(PeopleContract.Intents.EXTRA_PEOPLE_QUERY_ARGS, queryArgs);
+
+        Bundle result =
+                mDelegate.call(
+                        DEFAULT_CLIENT_PACKAGE,
+                        PeopleContract.Intents.METHOD_CREATE_INTERACTION_INTENT,
+                        null,
+                        extras);
+
+        assertInteractionPendingIntent(result, DEFAULT_CLIENT_PACKAGE);
     }
 
     @Test

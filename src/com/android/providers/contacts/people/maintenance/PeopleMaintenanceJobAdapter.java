@@ -71,8 +71,6 @@ public class PeopleMaintenanceJobAdapter {
             mRunner.executeIdleMaintenance(signal);
         } catch (Exception e) {
             Log.e(TAG, "Global idle maintenance crashed; isolating fault.", e);
-        } finally {
-            mScheduler.notifyWorkFinished(jobId, null, null);
         }
     }
 
@@ -127,7 +125,6 @@ public class PeopleMaintenanceJobAdapter {
             } catch (Exception e) {
                 Log.e(TAG, "Sync crashed for package " + pkg + "; isolating fault.", e);
             } finally {
-                mScheduler.notifyWorkFinished(params.getJobId(), pkg, null);
                 if (!signal.isCanceled()) {
                     workItems.forEach(params::completeWork);
                 } else {
@@ -186,7 +183,6 @@ public class PeopleMaintenanceJobAdapter {
         } catch (Exception e) {
             Log.e(TAG, "Targeted sync batch crashed; isolating fault.", e);
         } finally {
-            mScheduler.notifyWorkFinished(params.getJobId(), null, targets);
             if (!signal.isCanceled()) {
                 workItems.forEach(params::completeWork);
             } else {

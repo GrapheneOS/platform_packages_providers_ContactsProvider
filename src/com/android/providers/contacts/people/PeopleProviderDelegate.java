@@ -35,7 +35,6 @@ import android.os.CancellationSignal;
 import android.os.Trace;
 import android.permission.flags.Flags;
 import android.provider.PeopleContract;
-import android.util.IndentingPrintWriter;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.DirectoryQuery;
@@ -43,7 +42,6 @@ import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
-import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryInfo;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
@@ -84,6 +82,7 @@ public class PeopleProviderDelegate {
 
     private BroadcastReceiver mPackageChangeReceiver;
     private PeopleChangeObserver mChangeObserver;
+    private final PeopleDumpsysHelper mDumpsysHelper;
 
     /**
      * Constructor for PeopleProviderDelegate. All major dependencies are passed in to allow full
@@ -110,6 +109,13 @@ public class PeopleProviderDelegate {
         mDirectoryExecutor = directoryExecutor;
         mDiscoverDirectoriesDebounceDelayMsSupplier = discoverDirectoriesDebounceDelayMsSupplier;
         mContentChangesDebounceMsSupplier = contentChangesDebounceMsSupplier;
+        mDumpsysHelper =
+                new PeopleDumpsysHelper(
+                        context,
+                        directoryManager,
+                        singleDirectoryQuerier,
+                        orchestrator,
+                        directoryExecutor);
     }
 
     public boolean onCreate() {
@@ -246,7 +252,7 @@ public class PeopleProviderDelegate {
             List<DirectoryQuery> directoryQueries =
                     QueryArgsUtil.extractDirectoryQueries(queryArgs, type, isPackageValid);
 
-            if (directoryQueries == null || directoryQueries.isEmpty()) {
+            if (directoryQueries.isEmpty()) {
                 Log.w(TAG, "No matching directories or queries");
                 String[] actualProjection = projection;
                 if (actualProjection == null) {
@@ -289,11 +295,18 @@ public class PeopleProviderDelegate {
             }
 
             PeopleDirectoryInfo directory =
-                    mDirectoryManager
-                            .getDirectoryInfosByPackageNames(List.of(callingPackage))
-                            .stream()
-                            .findFirst()
-                            .orElse(null);
+                    mDirectoryManager.getDirectoryInfoByPackageName(callingPackage);
+            if (directory == null) {
+                if (Log.isLoggable(TAG, Log.DEBUG)) {
+                    Log.d(
+                            TAG,
+                            "Directory info not indexed for "
+                                    + callingPackage
+                                    + ", performing on-demand discovery.");
+                }
+                mDirectoryManager.discoverAndSyncDirectories();
+                directory = mDirectoryManager.getDirectoryInfoByPackageName(callingPackage);
+            }
             if (directory == null) {
                 Log.e(TAG, "Not a directory provider: " + callingPackage);
                 return false;
@@ -322,10 +335,6 @@ public class PeopleProviderDelegate {
             DirectoryQuery query =
                     QueryArgsUtil.extractSingleDirectoryQuery(
                             extras, uriType, callingPackage::equals);
-            if (query == null) {
-                Log.e(TAG, "Invalid directory query in refresh extras");
-                return false;
-            }
             mOrchestrator.requestTargetedSync(
                     query,
                     /* isTriggeredByNewCallLog= */ false,
@@ -365,17 +374,16 @@ public class PeopleProviderDelegate {
             Log.w(TAG, "call() failed: query arguments bundle is null");
             throw new IllegalArgumentException("Query arguments bundle cannot be null");
         }
+        // Interaction query arguments are constructed via Persons.Query.Builder, which
+        // supports both individual person queries (addLookupQuery, addPhoneQuery,
+        // addEmailQuery) and group queries (addGroupQuery via
+        // SELECTION_TYPE_GROUP_LOOKUP_KEY). Validating against PeopleProviderUriType.PERSON
+        // is therefore sufficient to handle both person and group cases.
+        // This is because semantically, an interaction with persons filtered by a group lookup key,
+        // is equivalent to an interaction with the group itself.
         DirectoryQuery directoryQuery =
                 QueryArgsUtil.extractSingleDirectoryQuery(
                         queryArgs, PeopleProviderUriType.PERSON, pkg -> true);
-        if (directoryQuery == null) {
-            IllegalArgumentException e =
-                    new IllegalArgumentException(
-                            "Query request lists cannot be empty and must contain exactly one"
-                                    + " subquery");
-            Log.w(TAG, "call() failed: failed to extract target package from query args", e);
-            throw e;
-        }
         String targetPackage = directoryQuery.getPackageName();
 
         // Enforce package visibility
@@ -408,11 +416,7 @@ public class PeopleProviderDelegate {
 
         PendingIntent pendingIntent =
                 createSecureInteractionIntent(
-                        targetPackage,
-                        interactionType,
-                        queryArgs,
-                        callingPackage,
-                        directoryQuery);
+                        targetPackage, interactionType, queryArgs, callingPackage, directoryQuery);
         if (Log.isLoggable(TAG, Log.DEBUG)) {
             Log.d(
                     TAG,
@@ -476,8 +480,8 @@ public class PeopleProviderDelegate {
     }
 
     /**
-     * Generates a deterministic canonical identifier string for an interaction request.
-     * Setting this on {@link Intent#setIdentifier(String)} ensures that {@link Intent#filterEquals}
+     * Generates a deterministic canonical identifier string for an interaction request. Setting
+     * this on {@link Intent#setIdentifier(String)} ensures that {@link Intent#filterEquals}
      * distinguishes requests for different contacts, interaction types, and calling apps, while
      * allowing ActivityManagerService to reuse cached {@link PendingIntent} tokens for identical
      * requests.
@@ -535,22 +539,6 @@ public class PeopleProviderDelegate {
 
     /** Dumps People Provider internal state for bug reports and dumpsys. */
     public void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
-        IndentingPrintWriter ipw = new IndentingPrintWriter(writer, "  ");
-        ipw.println("PEOPLE PROVIDER (com.android.people):");
-        ipw.increaseIndent();
-
-        ipw.println("Registered People Directories:");
-        ipw.increaseIndent();
-        List<PeopleDirectoryInfo> dirs = mDirectoryManager.getAllDirectoryInfos();
-        if (dirs.isEmpty()) {
-            ipw.println("(none)");
-        } else {
-            for (PeopleDirectoryInfo dir : dirs) {
-                ipw.printf(
-                        "id=%d pkg=%s authority=%s\n",
-                        dir.id(), dir.packageName(), dir.authority());
-            }
-        }
-        ipw.decreaseIndent();
+        mDumpsysHelper.dump(fd, writer, args);
     }
 }
