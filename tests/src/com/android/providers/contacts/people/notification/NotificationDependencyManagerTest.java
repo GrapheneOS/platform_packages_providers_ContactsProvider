@@ -36,8 +36,10 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @SmallTest
@@ -50,18 +52,30 @@ public class NotificationDependencyManagerTest {
 
     private static class TestContentResolver extends MockContentResolver {
         private final Set<Uri> mNotifiedUris = new HashSet<>();
+        private final Map<Uri, Integer> mNotifiedFlags = new HashMap<>();
 
         @Override
         public void notifyChange(Uri uri, ContentObserver observer) {
             mNotifiedUris.add(uri);
         }
 
+        @Override
+        public void notifyChange(Uri uri, ContentObserver observer, int flags) {
+            mNotifiedUris.add(uri);
+            mNotifiedFlags.put(uri, flags);
+        }
+
         public boolean wasNotified(Uri uri) {
             return mNotifiedUris.contains(uri);
         }
 
+        public int getNotifiedFlags(Uri uri) {
+            return mNotifiedFlags.getOrDefault(uri, -1);
+        }
+
         public void clearNotifications() {
             mNotifiedUris.clear();
+            mNotifiedFlags.clear();
         }
     }
 
@@ -237,5 +251,18 @@ public class NotificationDependencyManagerTest {
         assertTrue(
                 "Full directory sync should notify specific key listeners",
                 mResolver.wasNotified(notificationUri));
+    }
+
+    @Test
+    public void testNotifyDependents_passesZeroFlagsToNotifyChange() {
+        Uri notificationUri = mManager.generateNotificationUri();
+        Uri dependsOnUri = Uri.parse("content://com.example.directory.people/persons");
+        List<QueryParam> params = List.of(new QueryParam("phone", List.of("+12345")));
+        mManager.addDependency(notificationUri, dependsOnUri, params);
+
+        mManager.notifyDependents(dependsOnUri, params);
+
+        assertTrue(mResolver.wasNotified(notificationUri));
+        assertEquals(0, mResolver.getNotifiedFlags(notificationUri));
     }
 }
