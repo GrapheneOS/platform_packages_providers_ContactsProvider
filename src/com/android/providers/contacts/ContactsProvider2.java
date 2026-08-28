@@ -2702,13 +2702,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.INSERT)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.INSERT)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
         mLogFieldsBuilderHolder.set(logBuilder);
 
         Uri resultUri = null;
@@ -2750,13 +2752,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.UPDATE)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.UPDATE)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
         int updates = 0;
 
         try {
@@ -2790,13 +2794,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.DELETE)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.DELETE)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
         int deletes = 0;
 
         try {
@@ -3466,7 +3472,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
     public ContentProviderResult[] applyBatch(ArrayList<ContentProviderOperation> operations)
             throws OperationApplicationException {
         waitForAccess(mWriteAccessLatch);
-        return super.applyBatch(operations);
+        try (var unused = LogUtils.withOperationContext(LogUtils.OperationContext.BATCH)) {
+            return super.applyBatch(operations);
+        }
     }
 
     @Override
@@ -3478,7 +3486,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                     + "for the user");
             return 0;
         }
-        return super.bulkInsert(uri, values);
+        try (var unused = LogUtils.withOperationContext(LogUtils.OperationContext.BULK)) {
+            return super.bulkInsert(uri, values);
+        }
     }
 
     @Override
@@ -3972,6 +3982,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
         if (TextUtils.isEmpty(mimeType)) {
             throw new IllegalArgumentException(Data.MIMETYPE + " is required");
         }
+        LogFields.Builder logBuilder = mLogFieldsBuilderHolder.get();
+        if (logBuilder != null) {
+            logBuilder.addMimeType(LogUtils.getMimeTypeEnum(mimeType));
+        }
 
         if (mPccUidChecker.isPrivateComputeCoreUid(Binder.getCallingUid())) {
             PccUtils.validateDataWriteForPcc(mimeType);
@@ -4172,7 +4186,14 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 long rawContactId = c.getLong(DataRowHandler.DataDeleteQuery.RAW_CONTACT_ID);
                 String mimeType = c.getString(DataRowHandler.DataDeleteQuery.MIMETYPE);
                 DataRowHandler rowHandler = getDataRowHandler(mimeType);
-                count += rowHandler.delete(db, mTransactionContext.get(), c);
+                int deleted = rowHandler.delete(db, mTransactionContext.get(), c);
+                count += deleted;
+                if (deleted > 0) {
+                    LogFields.Builder logBuilder = mLogFieldsBuilderHolder.get();
+                    if (logBuilder != null && !TextUtils.isEmpty(mimeType)) {
+                        logBuilder.addMimeType(LogUtils.getMimeTypeEnum(mimeType));
+                    }
+                }
                 mTransactionContext.get().markRawContactDirtyAndChanged(
                         rawContactId, callerIsSyncAdapter);
             }
@@ -4218,7 +4239,14 @@ public class ContactsProvider2 extends AbstractContactsProvider
                         + Lists.newArrayList(allowedMimeTypes));
             }
             DataRowHandler rowHandler = getDataRowHandler(mimeType);
-            return rowHandler.delete(db, mTransactionContext.get(), c);
+            int deleted = rowHandler.delete(db, mTransactionContext.get(), c);
+            if (deleted > 0) {
+                LogFields.Builder logBuilder = mLogFieldsBuilderHolder.get();
+                if (logBuilder != null && !TextUtils.isEmpty(mimeType)) {
+                    logBuilder.addMimeType(LogUtils.getMimeTypeEnum(mimeType));
+                }
+            }
+            return deleted;
         } finally {
             c.close();
         }
@@ -5797,7 +5825,16 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 selection, selectionArgs, null, -1 /* directory ID */, null);
         try {
             while(c.moveToNext()) {
-                count += updateData(values, c, callerIsSyncAdapter);
+                int updated = updateData(values, c, callerIsSyncAdapter);
+                count += updated;
+
+                if (updated > 0) {
+                    String mimeTypeStr = c.getString(DataRowHandler.DataUpdateQuery.MIMETYPE);
+                    LogFields.Builder logBuilder = mLogFieldsBuilderHolder.get();
+                    if (logBuilder != null && !TextUtils.isEmpty(mimeTypeStr)) {
+                        logBuilder.addMimeType(LogUtils.getMimeTypeEnum(mimeTypeStr));
+                    }
+                }
             }
         } finally {
             c.close();
@@ -6477,8 +6514,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
         try {
             c.moveToPosition(-1);
             while (c.moveToNext()) {
-                final AccountWithDataSet accountWithDataSet = AccountWithDataSet.get(
-                        c.getString(0), c.getString(1), null);
+                final AccountWithDataSet accountWithDataSet =
+                        AccountWithDataSet.get(c.getString(0), c.getString(1), null);
                 if (accountWithDataSet.isLocalAccount()
                         || accountWithDataSet.inSystemAccounts(systemAccounts)) {
                     // Account still exists.
@@ -6486,8 +6523,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 }
 
                 db.execSQL("DELETE FROM " + table +
-                        " WHERE " + accountNameColumn + "=? AND " +
-                        accountTypeColumn + "=?",
+                                " WHERE " + accountNameColumn + "=? AND " +
+                                accountTypeColumn + "=?",
                         new String[] {accountWithDataSet.getAccountName(),
                                 accountWithDataSet.getAccountType()});
             }
@@ -6505,13 +6542,15 @@ public class ContactsProvider2 extends AbstractContactsProvider
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs,
             String sortOrder, CancellationSignal cancellationSignal) {
-        LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.QUERY)
-                .setUriType(sUriMatcher.match(uri))
-                .setCallerIsSyncAdapter(readBooleanQueryParameter(
-                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
-                .setStartNanos(SystemClock.elapsedRealtimeNanos())
-                .setUid(Binder.getCallingUid());
+        LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.QUERY)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setCallerIsSyncAdapter(
+                                readBooleanQueryParameter(
+                                        uri, ContactsContract.CALLER_IS_SYNCADAPTER, false))
+                        .setStartNanos(SystemClock.elapsedRealtimeNanos())
+                        .setUid(Binder.getCallingUid());
 
         Cursor cursor = null;
         try {
@@ -6521,6 +6560,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 // Consuming the cursor allows the actual exception (if any) thrown to be
                 // caught in the exception block below.
                 logBuilder.setResultCount(cursor.getCount());
+
+                // MIME type for logging: check URI if the call accesses a specific data table.
+                int mimeTypeEnum = LogUtils.getMimeTypeEnumFromUriMatch(sUriMatcher.match(uri));
+                logBuilder.addMimeType(mimeTypeEnum);
             }
             return cursor;
         } catch (Exception e) {
@@ -6810,7 +6853,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
         try {
             if (Flags.stayStopped()
                     && getContext().getPackageManager()
-                                   .isPackageStopped(directoryInfo.packageName)) {
+                    .isPackageStopped(directoryInfo.packageName)) {
                 return new MatrixCursor(projection, 0);
             }
         } catch (NameNotFoundException e) {
@@ -6849,10 +6892,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
             // Shouldn't happen, but just in case.
             Log.w(TAG, "getPackageUid() failed", e);
         }
-        final LogFields.Builder logBuilder = LogFields.Builder.aLogFields()
-                .setApiType(LogUtils.ApiType.GAL_CALL)
-                .setUriType(sUriMatcher.match(uri))
-                .setUid(galUid);
+        final LogFields.Builder logBuilder =
+                LogFields.Builder.aLogFields()
+                        .setApiType(LogUtils.ApiType.GAL_CALL)
+                        .setUriType(sUriMatcher.match(uri))
+                        .setUid(galUid);
 
         Cursor cursor = null;
         try {

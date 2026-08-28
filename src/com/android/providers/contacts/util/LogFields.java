@@ -64,11 +64,28 @@ public final class LogFields {
 
     private final int mAccountSyncMode;
 
+    private final int mOperationContext;
 
-    public LogFields(int apiType, int uriType, int taskType, int callerType, long startNanos,
-            int resultType, Uri resultUri, int resultCount, int methodCalled, int uid,
-            String accountType, int accountDataOrigin, int defaultAccountState,
-            int callerAccountTypeOwnership, int accountSyncMode) {
+    private final int[] mMimeTypes;
+
+    public LogFields(
+            int apiType,
+            int uriType,
+            int taskType,
+            int callerType,
+            long startNanos,
+            int resultType,
+            Uri resultUri,
+            int resultCount,
+            int methodCalled,
+            int uid,
+            String accountType,
+            int accountDataOrigin,
+            int defaultAccountState,
+            int callerAccountTypeOwnership,
+            int accountSyncMode,
+            int operationContext,
+            int[] mimeTypes) {
         mApiType = apiType;
         mUriType = uriType;
         mTaskType = taskType;
@@ -84,6 +101,8 @@ public final class LogFields {
         mDefaultAccountState = defaultAccountState;
         mCallerAccountTypeOwnership = callerAccountTypeOwnership;
         mAccountSyncMode = accountSyncMode;
+        mOperationContext = operationContext;
+        mMimeTypes = mimeTypes;
     }
 
     public int getApiType() {
@@ -146,6 +165,13 @@ public final class LogFields {
         return mAccountSyncMode;
     }
 
+    public int getOperationContext() {
+        return mOperationContext;
+    }
+
+    public int[] getMimeTypes() {
+        return mMimeTypes;
+    }
 
     public static final class Builder {
 
@@ -155,6 +181,10 @@ public final class LogFields {
          * If the account type string is longer then this it will be truncated to this length.
          */
         private static final int MAX_ACCOUNT_TYPE_LENGTH = 50;
+        /**
+         * Empty array to avoid unnecessary allocations.
+         */
+        private static final int[] EMPTY_INT_ARRAY = new int[0];
 
         private int mApiType;
         private int mUriType;
@@ -173,6 +203,11 @@ public final class LogFields {
         private int mDefaultAccountState;
         private int mCallerAccountTypeOwnership;
         private int mAccountSyncMode;
+        private int mOperationContext = LogUtils.getOperationContext();
+
+        // Indices correspond to values of android.stats.contactsprovider.MimeType enum.
+        private final boolean[] mMimeTypesPresent = new boolean[18];
+        private int mMimeTypeCount = 0;
 
         private Builder() {
         }
@@ -262,6 +297,21 @@ public final class LogFields {
             return this;
         }
 
+        public Builder setOperationContext(int operationContext) {
+            mOperationContext = operationContext;
+            return this;
+        }
+
+        public Builder addMimeType(int mimeType) {
+            if (mimeType >= 0 && mimeType < mMimeTypesPresent.length) {
+                if (!mMimeTypesPresent[mimeType]) {
+                    mMimeTypesPresent[mimeType] = true;
+                    mMimeTypeCount++;
+                }
+            }
+            return this;
+        }
+
         /**
          * Detects and sets whether the current UID owns the current account type.
          *
@@ -313,10 +363,38 @@ public final class LogFields {
         }
 
         public LogFields build() {
-            return new LogFields(mApiType, mUriType, mTaskType, getCallerType(), mStartNanos,
-                    getResultType(), mResultUri, mResultCount, mMethodCalled, mUid,
-                    getAccountType(), getAccountDataOrigin(), mDefaultAccountState,
-                    mCallerAccountTypeOwnership, mAccountSyncMode);
+            int[] mimeTypesArray;
+
+            if (mMimeTypeCount == 0) {
+                mimeTypesArray = EMPTY_INT_ARRAY;
+            } else {
+                mimeTypesArray = new int[mMimeTypeCount];
+                int insertIndex = 0;
+                for (int i = 0; i < mMimeTypesPresent.length; i++) {
+                    if (mMimeTypesPresent[i]) {
+                        mimeTypesArray[insertIndex++] = i;
+                    }
+                }
+            }
+
+            return new LogFields(
+                    mApiType,
+                    mUriType,
+                    mTaskType,
+                    getCallerType(),
+                    mStartNanos,
+                    getResultType(),
+                    mResultUri,
+                    mResultCount,
+                    mMethodCalled,
+                    mUid,
+                    getAccountType(),
+                    getAccountDataOrigin(),
+                    mDefaultAccountState,
+                    mCallerAccountTypeOwnership,
+                    mAccountSyncMode,
+                    mOperationContext,
+                    mimeTypesArray);
         }
 
         private String getAccountType() {
