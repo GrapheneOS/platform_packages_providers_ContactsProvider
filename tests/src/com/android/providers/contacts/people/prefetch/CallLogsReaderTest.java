@@ -30,6 +30,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
+import android.provider.PeopleContract;
 import android.test.mock.MockContentResolver;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -96,6 +97,34 @@ public class CallLogsReaderTest {
                 .containsExactly(
                         new LookupItem(LookupType.PERSON, "key1", "com.example.app1"),
                         new LookupItem(LookupType.GROUP, "key2", "com.example.app2"))
+                .inOrder();
+    }
+
+    @Test
+    public void testReadLookupKeys_multiUserUris_success() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://0@com.android.people/persons/lookup/user0Key",
+                                "com.example.app1/com.example.app1.VoipAppMainActivity"
+                            },
+                            {
+                                "content://10@com.android.people/groups/lookup/user10Key",
+                                "com.example.app2/com.example.app2.MainActivity"
+                            }
+                        }));
+
+        List<List<LookupItem>> deliveredChunks = new ArrayList<>();
+        Consumer<List<LookupItem>> callback = deliveredChunks::add;
+
+        mCallLogsReader.readLookupKeys(200, callback);
+
+        assertThat(deliveredChunks).hasSize(1);
+        assertThat(deliveredChunks.get(0))
+                .containsExactly(
+                        new LookupItem(LookupType.PERSON, "user0Key", "com.example.app1"),
+                        new LookupItem(LookupType.GROUP, "user10Key", "com.example.app2"))
                 .inOrder();
     }
 
@@ -191,6 +220,29 @@ public class CallLogsReaderTest {
                         new String[][] {
                             {
                                 "content://com.android.contacts/persons/lookup/key1",
+                                "com.example.app/com.example.app.MainActivity"
+                            }
+                        }));
+
+        List<List<LookupItem>> deliveredChunks = new ArrayList<>();
+        Consumer<List<LookupItem>> callback = deliveredChunks::add;
+
+        mCallLogsReader.readLookupKeys(200, callback);
+
+        assertThat(deliveredChunks).isEmpty();
+    }
+
+    @Test
+    public void testReadLookupKeys_invalidUserIndexedAuthority_ignored() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://0@com.android.contacts/persons/lookup/key1",
+                                "com.example.app/com.example.app.MainActivity"
+                            },
+                            {
+                                "content://0@evilcom.android.people/persons/lookup/key2",
                                 "com.example.app/com.example.app.MainActivity"
                             }
                         }));
@@ -309,9 +361,29 @@ public class CallLogsReaderTest {
         Bundle queryArgs = mFakeProvider.getCapturedQueryArgs();
         assertThat(queryArgs).isNotNull();
         String selection = queryArgs.getString(ContentResolver.QUERY_ARG_SQL_SELECTION);
-        assertThat(selection).isNotNull();
-        assertThat(selection).contains(CallLog.Calls.CACHED_LOOKUP_URI);
+        assertThat(selection)
+                .contains(
+                        CallLog.Calls.CACHED_LOOKUP_URI
+                                + " LIKE '%"
+                                + PeopleContract.AUTHORITY
+                                + "%'");
         assertThat(selection).contains(CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME);
+    }
+
+    @Test
+    public void readLookupKeys_queriesContentUriWithVoipCalls() {
+        mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
+        mCallLogsReader.readLookupKeys(200, chunk -> {});
+        assertThat(mFakeProvider.getCapturedUri())
+                .isEqualTo(CallLog.Calls.CONTENT_URI_WITH_VOIP_CALLS);
+    }
+
+    @Test
+    public void readRecentVoipItems_queriesContentUriWithVoipCalls() {
+        mFakeProvider.setCursor(createCallLogCursor(new String[][] {}));
+        mCallLogsReader.readRecentVoipItems(5);
+        assertThat(mFakeProvider.getCapturedUri())
+                .isEqualTo(CallLog.Calls.CONTENT_URI_WITH_VOIP_CALLS);
     }
 
     @Test
@@ -345,6 +417,24 @@ public class CallLogsReaderTest {
         List<LookupItem> recentItems = mCallLogsReader.readRecentVoipItems(5);
 
         assertThat(recentItems).isEmpty();
+    }
+
+    @Test
+    public void testReadRecentVoipItems_multiUserUri() {
+        mFakeProvider.setCursor(
+                createCallLogCursor(
+                        new String[][] {
+                            {
+                                "content://10@com.android.people/persons/lookup/recentUser10",
+                                "com.example.voip/com.example.voip.MainActivity"
+                            }
+                        }));
+
+        List<LookupItem> recentItems = mCallLogsReader.readRecentVoipItems(5);
+
+        assertThat(recentItems)
+                .containsExactly(
+                        new LookupItem(LookupType.PERSON, "recentUser10", "com.example.voip"));
     }
 
     @Test
@@ -472,6 +562,7 @@ public class CallLogsReaderTest {
     }
 
     private static class FakeContentProvider extends ContentProvider {
+        private Uri mCapturedUri;
         private Cursor mCursor;
         private RuntimeException mException;
         private Bundle mCapturedQueryArgs;
@@ -488,6 +579,10 @@ public class CallLogsReaderTest {
             return mCapturedQueryArgs;
         }
 
+        Uri getCapturedUri() {
+            return mCapturedUri;
+        }
+
         @Override
         public boolean onCreate() {
             return true;
@@ -500,6 +595,7 @@ public class CallLogsReaderTest {
                 String selection,
                 String[] selectionArgs,
                 String sortOrder) {
+            mCapturedUri = uri;
             if (mException != null) throw mException;
             return mCursor;
         }
@@ -510,6 +606,7 @@ public class CallLogsReaderTest {
                 String[] projection,
                 Bundle queryArgs,
                 android.os.CancellationSignal cancellationSignal) {
+            mCapturedUri = uri;
             mCapturedQueryArgs = queryArgs;
             if (mException != null) throw mException;
             return mCursor;

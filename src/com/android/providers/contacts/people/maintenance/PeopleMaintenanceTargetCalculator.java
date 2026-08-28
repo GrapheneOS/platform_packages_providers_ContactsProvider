@@ -30,9 +30,12 @@ import com.android.providers.contacts.people.prefetch.CallLogsReader;
 import com.android.providers.contacts.people.prefetch.ContactsReader;
 import com.android.providers.contacts.util.NeededForTesting;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -49,6 +52,7 @@ public class PeopleMaintenanceTargetCalculator {
     private final PeopleDirectoryManager mDirectoryManager;
     private final int mChunkSize;
     private final long mCacheTtlMs;
+    private final Predicate<String> mHasContactsPermission;
 
     /** Package-private constructor. Instantiated by {@link PeopleMaintenanceFactory}. */
     PeopleMaintenanceTargetCalculator(
@@ -56,6 +60,7 @@ public class PeopleMaintenanceTargetCalculator {
             @NonNull ContactsReader contactsReader,
             @NonNull PeopleCacheDao cacheDao,
             @NonNull PeopleDirectoryManager directoryManager,
+            @NonNull Predicate<String> hasContactsPermission,
             int chunkSize,
             long cacheTtlMs) {
         mCallLogReader = callLogReader;
@@ -64,6 +69,7 @@ public class PeopleMaintenanceTargetCalculator {
         mDirectoryManager = directoryManager;
         mChunkSize = chunkSize;
         mCacheTtlMs = cacheTtlMs;
+        mHasContactsPermission = Objects.requireNonNull(hasContactsPermission);
     }
 
     /** Calculates missing query targets across all registered directories. */
@@ -146,7 +152,7 @@ public class PeopleMaintenanceTargetCalculator {
                             targets,
                             PeopleContract.Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
                             personLookupKeys,
-                            pkg,
+                            List.of(pkg),
                             forceRefreshAll);
 
                     List<String> groupLookupKeys =
@@ -156,7 +162,7 @@ public class PeopleMaintenanceTargetCalculator {
                             targets,
                             PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
                             groupLookupKeys,
-                            pkg,
+                            List.of(pkg),
                             forceRefreshAll);
                 });
     }
@@ -166,6 +172,20 @@ public class PeopleMaintenanceTargetCalculator {
             @Nullable String targetPackage,
             boolean forceRefreshAll,
             @Nullable CancellationSignal signal) {
+        // We filter out packages that don't have Contacts permission to avoid leaking phones and
+        // emails to apps that don't have permission to read them.
+        List<String> targetPackages =
+                targetPackage != null
+                        ? (mHasContactsPermission.test(targetPackage)
+                                ? List.of(targetPackage)
+                                : Collections.emptyList())
+                        : mDirectoryManager.getAllDirectoryInfos().stream()
+                                .map(PeopleDirectoryInfo::packageName)
+                                .distinct()
+                                .filter(mHasContactsPermission::test)
+                                .collect(Collectors.toList());
+        if (targetPackages.isEmpty()) return;
+
         mContactsReader.readPhones(
                 mChunkSize,
                 chunk -> {
@@ -174,7 +194,7 @@ public class PeopleMaintenanceTargetCalculator {
                             targets,
                             PeopleContract.Persons.Query.SELECTION_TYPE_PHONE,
                             chunk,
-                            targetPackage,
+                            targetPackages,
                             forceRefreshAll);
                 });
         mContactsReader.readEmails(
@@ -185,7 +205,7 @@ public class PeopleMaintenanceTargetCalculator {
                             targets,
                             PeopleContract.Persons.Query.SELECTION_TYPE_EMAIL,
                             chunk,
-                            targetPackage,
+                            targetPackages,
                             forceRefreshAll);
                 });
     }
@@ -193,81 +213,51 @@ public class PeopleMaintenanceTargetCalculator {
     private void addPersonTargets(
             @NonNull MergedDirectoryQueries targets,
             @NonNull String queryType,
-            @NonNull List<String> values,
-            @Nullable String targetPackage,
+            @NonNull List<String> queryValues,
+            @NonNull Collection<String> targetPackages,
             boolean forceRefreshAll) {
-        if (values.isEmpty()) return;
-
-        if (forceRefreshAll && targetPackage != null) {
-            targets.add(targetPackage, PeopleProviderUriType.PERSON, queryType, values);
-        } else if (targetPackage != null) {
-            filterAndAddPersonTargetsForPackage(targets, targetPackage, queryType, values);
-        } else {
-            filterAndAddPersonTargetsForAllPackages(targets, queryType, values);
-        }
-    }
-
-    private void addGroupTargets(
-            @NonNull MergedDirectoryQueries targets,
-            @NonNull String queryType,
-            @NonNull List<String> values,
-            @NonNull String targetPackage,
-            boolean forceRefreshAll) {
-        if (values.isEmpty()) return;
+        if (queryValues.isEmpty() || targetPackages.isEmpty()) return;
 
         if (forceRefreshAll) {
-            targets.add(targetPackage, PeopleProviderUriType.GROUP, queryType, values);
-        } else {
-            filterAndAddGroupTargetsForPackage(targets, targetPackage, queryType, values);
+            for (String pkg : targetPackages) {
+                targets.add(pkg, PeopleProviderUriType.PERSON, queryType, queryValues);
+            }
+            return;
         }
-    }
-
-    private void filterAndAddPersonTargetsForAllPackages(
-            @NonNull MergedDirectoryQueries targets,
-            @NonNull String queryType,
-            @NonNull List<String> queryValues) {
-        List<String> packages =
-                mDirectoryManager.getAllDirectoryInfos().stream()
-                        .map(PeopleDirectoryInfo::packageName)
-                        .distinct()
-                        .collect(Collectors.toList());
-        if (packages.isEmpty()) return;
 
         Map<String, List<String>> missingQueryValuesByPkg =
                 mCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
-                        packages, queryType, queryValues, mCacheTtlMs);
+                        targetPackages, queryType, queryValues, mCacheTtlMs);
         if (missingQueryValuesByPkg.isEmpty()) return;
-
         missingQueryValuesByPkg.forEach(
                 (pkg, missingQueryValues) ->
                         targets.add(
                                 pkg, PeopleProviderUriType.PERSON, queryType, missingQueryValues));
     }
 
-    private void filterAndAddPersonTargetsForPackage(
+    private void addGroupTargets(
             @NonNull MergedDirectoryQueries targets,
-            @NonNull String targetPackage,
             @NonNull String queryType,
-            @NonNull List<String> queryValues) {
-        List<String> missingQueryValues =
-                mCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                        targetPackage, queryType, queryValues, mCacheTtlMs);
-        if (missingQueryValues.isEmpty()) return;
+            @NonNull List<String> queryValues,
+            @NonNull Collection<String> targetPackages,
+            boolean forceRefreshAll) {
+        if (queryValues.isEmpty() || targetPackages.isEmpty()) return;
 
-        targets.add(targetPackage, PeopleProviderUriType.PERSON, queryType, missingQueryValues);
-    }
+        if (forceRefreshAll) {
+            for (String pkg : targetPackages) {
+                targets.add(pkg, PeopleProviderUriType.GROUP, queryType, queryValues);
+            }
+            return;
+        }
 
-    private void filterAndAddGroupTargetsForPackage(
-            @NonNull MergedDirectoryQueries targets,
-            @NonNull String targetPackage,
-            @NonNull String queryType,
-            @NonNull List<String> values) {
-        List<String> missingQueryValues =
-                mCacheDao.filterUncoveredOrExpiredGroupQueryValues(
-                        targetPackage, queryType, values, mCacheTtlMs);
-        if (missingQueryValues.isEmpty()) return;
-
-        targets.add(targetPackage, PeopleProviderUriType.GROUP, queryType, missingQueryValues);
+        Map<String, List<String>> missingQueryValuesByPkg =
+                mCacheDao.filterUncoveredOrExpiredGroupQueryValuesForPackages(
+                        targetPackages, queryType, queryValues, mCacheTtlMs);
+        if (missingQueryValuesByPkg.isEmpty()) return;
+        missingQueryValuesByPkg.forEach(
+                (pkg, missingQueryValues) ->
+                        targets.add(
+                                pkg, PeopleProviderUriType.GROUP, queryType, missingQueryValues));
     }
 
     private void logCalculatedTargets(

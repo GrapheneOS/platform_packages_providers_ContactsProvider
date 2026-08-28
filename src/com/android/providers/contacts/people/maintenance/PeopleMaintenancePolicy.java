@@ -17,6 +17,7 @@ package com.android.providers.contacts.people.maintenance;
 
 import android.annotation.NonNull;
 import android.net.Uri;
+import android.os.SystemClock;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,7 +60,7 @@ public class PeopleMaintenancePolicy {
     public ExecutionRoute evaluatePackageSync(
             @NonNull String packageName, boolean isTriggeredByVoipAppRequest) {
         if (isTriggeredByVoipAppRequest) {
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             // AtomicBoolean is used to be mutable in lambda (Java restricts local variables from
             // being modified in lambda)
             AtomicBoolean dropped = new AtomicBoolean(false);

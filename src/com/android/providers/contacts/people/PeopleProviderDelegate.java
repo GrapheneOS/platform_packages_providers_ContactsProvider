@@ -40,6 +40,7 @@ import android.util.Log;
 import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.PeopleCacheDao;
 import com.android.providers.contacts.people.core.PeopleDirectoryQueryDispatcher;
+import com.android.providers.contacts.people.core.PeopleModels;
 import com.android.providers.contacts.people.core.PeopleProviderUriType;
 import com.android.providers.contacts.people.core.QueryArgsUtil;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
@@ -254,11 +255,9 @@ public class PeopleProviderDelegate {
 
             if (directoryQueries.isEmpty()) {
                 Log.w(TAG, "No matching directories or queries");
-                String[] actualProjection = projection;
-                if (actualProjection == null) {
-                    actualProjection = type.getProjection();
-                }
-                return new MatrixCursor(actualProjection);
+                return type == PeopleProviderUriType.PERSON
+                        ? PeopleModels.convertPersonsToCursor(null, projection)
+                        : PeopleModels.convertGroupsToCursor(null, projection);
             }
 
             Cursor cursor =

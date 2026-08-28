@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.database.MatrixCursor;
 import android.provider.PeopleContract;
@@ -47,6 +48,7 @@ public class SinglePeopleDirectoryQuerierTest {
 
     private Context mContext;
     private MockContentResolver mMockContentResolver;
+    private PackageManager mPackageManager;
     private PeopleDirectoryManager mDirectoryManager;
     private PeopleCacheDao mCacheDao;
     private SinglePeopleDirectoryQuerier mQuerier;
@@ -58,6 +60,7 @@ public class SinglePeopleDirectoryQuerierTest {
         Context appContext = ApplicationProvider.getApplicationContext();
         mMockContentResolver = new MockContentResolver();
         mMockProvider = new FakePeopleDirectory();
+        mPackageManager = mock(PackageManager.class);
 
         ProviderInfo info = new ProviderInfo();
         info.authority = "com.test.authority";
@@ -75,6 +78,11 @@ public class SinglePeopleDirectoryQuerierTest {
                     @Override
                     public Context getApplicationContext() {
                         return this;
+                    }
+
+                    @Override
+                    public PackageManager getPackageManager() {
+                        return mPackageManager;
                     }
 
                     @Override
@@ -557,5 +565,23 @@ public class SinglePeopleDirectoryQuerierTest {
         assertThat(cachedResult).isInstanceOf(PeopleModels.PersonQueryResult.class);
         assertThat(((PeopleModels.PersonQueryResult) cachedResult).persons())
                 .containsExactly(initialExpected);
+    }
+
+    @Test
+    public void testQueryForRefresh_stoppedPackage_returnsEmpty() throws Exception {
+        when(mPackageManager.isPackageStopped("com.test.package")).thenReturn(true);
+        QueryParam phoneParam =
+                QueryParam.of(PeopleContract.Persons.Query.SELECTION_TYPE_PHONE, "1234567890");
+        DirectoryQuery query =
+                DirectoryQuery.of(
+                        "com.test.package",
+                        PeopleProviderUriType.PERSON,
+                        List.of(phoneParam));
+
+        PeopleModels.PeopleQueryResult result =
+                mQuerier.queryForRefresh(query, /* cancellationSignal= */ null);
+
+        assertThat(result).isInstanceOf(PeopleModels.PersonQueryResult.class);
+        assertThat(((PeopleModels.PersonQueryResult) result).persons()).isEmpty();
     }
 }

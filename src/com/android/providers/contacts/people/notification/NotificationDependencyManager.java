@@ -191,7 +191,7 @@ public class NotificationDependencyManager {
             // Ensure it's still in the cache (and implicitly update its LRU access)
             NotificationMetadata metadata = mNotificationUriData.get(notificationUri);
             if (metadata == null) continue;
-            mContentResolver.notifyChange(notificationUri, null);
+            mContentResolver.notifyChange(notificationUri, null, 0);
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(TAG, "Notified notification URI: " + notificationUri);
             }

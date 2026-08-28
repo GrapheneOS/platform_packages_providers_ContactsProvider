@@ -163,11 +163,20 @@ public class PeopleDirectoryQueryDispatcher {
             @Nullable String[] originalProjection,
             @NonNull Uri notificationUri) {
         PeopleProviderUriType type = PeopleProviderUriType.matchUri(originalUri);
-        String[] actualProjection =
-                originalProjection != null
-                        ? originalProjection
-                        : (type != null ? type.getProjection() : new String[0]);
-        MatrixCursor emptyCursor = new MatrixCursor(actualProjection);
+        Cursor emptyCursor;
+        if (type == PeopleProviderUriType.PERSON) {
+            emptyCursor = PeopleModels.convertPersonsToCursor(null, originalProjection);
+        } else if (type == PeopleProviderUriType.GROUP) {
+            emptyCursor = PeopleModels.convertGroupsToCursor(null, originalProjection);
+        } else {
+            // Upstream ensures this never happens
+            throw new IllegalStateException(
+                    "Internal error: Unsupported URI type "
+                            + type
+                            + " for original URI: "
+                            + originalUri
+                            + ". Only PERSON and GROUP should be dispatched.");
+        }
         Bundle extras = new Bundle();
         extras.putParcelable(PeopleContract.EXTRA_NOTIFICATION_URI, notificationUri);
         emptyCursor.setExtras(extras);

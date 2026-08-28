@@ -102,6 +102,43 @@ public class PeopleCacheDaoTest {
     }
 
     @Test
+    public void cachePersonsQueryResult_unqueriedSelectionPairs_droppedFromMappingAndNotCached() {
+        // Queried param is value1, but person has unqueried selection value unqueried_value
+        List<PeopleModels.Person> persons =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "unqueried_value",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                PKG,
+                                AUTHORITY));
+
+        List<QueryParam> queriedParams =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+
+        mCacheDao.cachePersonsQueryResult(PKG, persons, queriedParams);
+
+        // Querying for value1 should return a cache hit with empty results
+        // (since unqueried_value was dropped)
+        Optional<List<PeopleModels.Person>> cachedQueried =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, queriedParams);
+        assertThat(cachedQueried.isPresent()).isTrue();
+        assertThat(cachedQueried.get()).isEmpty();
+        // Querying for unqueried_value should result in a cache miss (Optional.empty)
+        List<QueryParam> unqueriedParams =
+                List.of(
+                        new QueryParam(
+                                Persons.Query.SELECTION_TYPE_PHONE, List.of("unqueried_value")));
+        Optional<List<PeopleModels.Person>> cachedUnqueried =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, unqueriedParams);
+        assertThat(cachedUnqueried.isPresent()).isFalse();
+    }
+
+    @Test
     public void cachePersonsQueryResult_emptyList_getPersonsFromCache_returnsEmptyList() {
         // Cache empty result for a query
         List<PeopleModels.Person> persons = List.of();
@@ -130,6 +167,48 @@ public class PeopleCacheDaoTest {
                 mCacheDao.getPersonsFromCache(PKG, AUTHORITY, params);
         assertThat(cached.isPresent()).isTrue();
         assertThat(cached.get()).isEmpty();
+    }
+
+    @Test
+    public void cachePersonsQueryResult_lookupKeyNegativeHit_populatedViaPhone_returnsPerson() {
+        List<QueryParam> lookupParams =
+                List.of(
+                        new QueryParam(
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY, List.of("lookup1")));
+        mCacheDao.cachePersonsQueryResult(PKG, List.of(), lookupParams);
+
+        // Person with 'lookup1' is populated via a phone query
+        PeopleModels.Person person =
+                new PeopleModels.Person(
+                        "lookup1",
+                        "photo1",
+                        "Name 1",
+                        1,
+                        true,
+                        "value1",
+                        Persons.Query.SELECTION_TYPE_PHONE,
+                        PKG,
+                        AUTHORITY);
+        List<QueryParam> phoneParams =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+        mCacheDao.cachePersonsQueryResult(PKG, List.of(person), phoneParams);
+
+        // Querying for lookup key should return the person, without duplicate empty rows
+        Optional<List<PeopleModels.Person>> cached =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, lookupParams);
+        assertThat(cached.isPresent()).isTrue();
+        assertThat(cached.get())
+                .containsExactly(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "lookup1",
+                                Persons.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                PKG,
+                                AUTHORITY));
     }
 
     @Test
