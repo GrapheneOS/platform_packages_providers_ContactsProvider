@@ -52,6 +52,46 @@ public class PeopleModelsTest {
     }
 
     @Test
+    public void cursorToPersons_contentPhotoUri_sanitizedToNull() {
+        MatrixCursor cursor = new MatrixCursor(PeopleModels.PERSON_PROJECTION);
+        cursor.addRow(
+                new Object[]{
+                    "lookup1",
+                    "content://com.android.contacts/contacts/1/photo",
+                    "Name 1",
+                    1,
+                    1,
+                    "value1",
+                    "type1"
+                });
+
+        List<PeopleModels.Person> persons = PeopleModels.cursorToPersons(cursor, PKG, AUTHORITY);
+
+        assertThat(persons).hasSize(1);
+        assertThat(persons.get(0).photoUri()).isNull();
+    }
+
+    @Test
+    public void cursorToPersons_httpsPhotoUri_preserved() {
+        MatrixCursor cursor = new MatrixCursor(PeopleModels.PERSON_PROJECTION);
+        cursor.addRow(
+                new Object[]{
+                    "lookup1",
+                    "https://example.com/photos/1.jpg",
+                    "Name 1",
+                    1,
+                    1,
+                    "value1",
+                    "type1"
+                });
+
+        List<PeopleModels.Person> persons = PeopleModels.cursorToPersons(cursor, PKG, AUTHORITY);
+
+        assertThat(persons).hasSize(1);
+        assertThat(persons.get(0).photoUri()).isEqualTo("https://example.com/photos/1.jpg");
+    }
+
+    @Test
     public void cursorToPersons_optionalColumnsOmitted_returnsPersonsWithDefaults() {
         String[] projection = {
                 PeopleContract.Persons.LOOKUP_KEY,

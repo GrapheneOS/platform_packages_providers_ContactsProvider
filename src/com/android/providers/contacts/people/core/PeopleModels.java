@@ -19,6 +19,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.net.Uri;
 import android.provider.PeopleContract;
 import android.provider.PeopleContractInternal.UriType;
 import android.util.Log;
@@ -132,7 +133,7 @@ public final class PeopleModels {
                 }
 
                 String lookupKey = cursor.getString(lookupKeyIdx);
-                String photoUri = getStringOrNull(cursor, photoUriIdx);
+                String photoUri = sanitizePhotoUri(getStringOrNull(cursor, photoUriIdx));
                 String displayName = getStringOrNull(cursor, displayNameIdx);
                 int capability = getIntOrDefault(cursor, capabilityIdx, 0);
                 boolean isKnown = getBooleanOrDefault(cursor, isKnownIdx, false);
@@ -325,5 +326,21 @@ public final class PeopleModels {
         return (columnIndex == -1 || cursor.isNull(columnIndex))
                 ? defaultValue
                 : cursor.getInt(columnIndex) != 0;
+    }
+
+    @Nullable
+    private static String sanitizePhotoUri(@Nullable String photoUri) {
+        if (photoUri != null) {
+            try {
+                if ("content".equalsIgnoreCase(Uri.parse(photoUri).getScheme())) {
+                    Log.w(TAG, "Rejecting photo_uri with content:// scheme: " + photoUri);
+                    return null;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Rejecting unparsable photo_uri: " + photoUri, e);
+                return null;
+            }
+        }
+        return photoUri;
     }
 }

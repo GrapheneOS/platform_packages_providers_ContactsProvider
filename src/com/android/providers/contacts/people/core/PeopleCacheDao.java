@@ -697,10 +697,11 @@ public class PeopleCacheDao {
 
         for (PeopleModels.Person p : persons) {
             if (isValidPersonQueryType(p.selectionType())) {
-                mapping.computeIfAbsent(
-                                new QueryKey(p.selectionType(), p.selectionValue()),
-                                k -> new LinkedHashSet<>())
-                        .add(p.lookupKey());
+                Set<String> lookupKeys =
+                        mapping.get(new QueryKey(p.selectionType(), p.selectionValue()));
+                if (lookupKeys != null) {
+                    lookupKeys.add(p.lookupKey());
+                }
             }
         }
         return mapping;
@@ -714,10 +715,11 @@ public class PeopleCacheDao {
 
         for (PeopleModels.Group g : groups) {
             if (isValidGroupQueryType(g.selectionType())) {
-                mapping.computeIfAbsent(
-                                new QueryKey(g.selectionType(), g.selectionValue()),
-                                k -> new LinkedHashSet<>())
-                        .add(g.lookupKey());
+                Set<String> lookupKeys =
+                        mapping.get(new QueryKey(g.selectionType(), g.selectionValue()));
+                if (lookupKeys != null) {
+                    lookupKeys.add(g.lookupKey());
+                }
             }
         }
         return mapping;
