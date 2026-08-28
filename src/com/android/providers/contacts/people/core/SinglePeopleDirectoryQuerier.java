@@ -18,6 +18,9 @@ package com.android.providers.contacts.people.core;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
+import android.content.pm.Flags;
+import android.content.pm.PackageManager;
+import android.content.pm.PackageManager.NameNotFoundException;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -95,6 +98,10 @@ public class SinglePeopleDirectoryQuerier {
         if (authority == null) {
             return emptyResult(query.uriType());
         }
+        if (isPackageStopped(query.getPackageName())) {
+            Log.w(TAG, "Package " + query.getPackageName() + " is in stopped state");
+            return emptyResult(query.uriType());
+        }
 
         return queryRemoteAndCache(query, authority, cancellationSignal);
     }
@@ -113,6 +120,16 @@ public class SinglePeopleDirectoryQuerier {
             return null;
         }
         return authority;
+    }
+
+    private boolean isPackageStopped(@NonNull String packageName) {
+        try {
+            return Flags.stayStopped()
+                    && mContext.getPackageManager().isPackageStopped(packageName);
+        } catch (NameNotFoundException | UnsupportedOperationException e) {
+            Log.w(TAG, "Failed to check if package is stopped: " + packageName, e);
+            return false;
+        }
     }
 
     private static void validateQueryParams(
