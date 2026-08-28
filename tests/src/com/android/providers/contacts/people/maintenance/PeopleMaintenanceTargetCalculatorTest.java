@@ -78,6 +78,7 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         mMockContactsReader,
                         mMockCacheDao,
                         mMockDirectoryManager,
+                        pkg -> true,
                         PeopleProviderDefaults.DATABASE_READ_CHUNK_SIZE,
                         PeopleProviderDefaults.CACHE_TTL_MS);
 
@@ -104,18 +105,18 @@ public class PeopleMaintenanceTargetCalculatorTest {
                 new LookupItem(LookupType.GROUP, "group_key_1", "pkg1"));
         stubPhones("1234567890");
         stubEmails("email@example.com");
-        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                        eq("pkg1"),
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        eq(List.of("pkg1")),
                         eq(Persons.Query.SELECTION_TYPE_LOOKUP_KEY),
                         eq(List.of("person_key_1")),
                         anyLong()))
-                .thenReturn(List.of("person_key_1"));
-        when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValues(
-                        eq("pkg1"),
+                .thenReturn(Map.of("pkg1", List.of("person_key_1")));
+        when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValuesForPackages(
+                        eq(List.of("pkg1")),
                         eq(Groups.Query.SELECTION_TYPE_LOOKUP_KEY),
                         eq(List.of("group_key_1")),
                         anyLong()))
-                .thenReturn(List.of("group_key_1"));
+                .thenReturn(Map.of("pkg1", List.of("group_key_1")));
         when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
                         any(),
                         eq(Persons.Query.SELECTION_TYPE_PHONE),
@@ -177,12 +178,12 @@ public class PeopleMaintenanceTargetCalculatorTest {
                         new LookupItem(LookupType.PERSON, "recent_person", "pkg1"),
                         new LookupItem(LookupType.GROUP, "recent_group", "pkg2"));
         when(mMockCallLogsReader.readRecentVoipItems(anyInt())).thenReturn(items);
-        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValues(
-                eq("pkg1"), any(), eq(List.of("recent_person")), anyLong()))
-                .thenReturn(List.of("recent_person"));
-        when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValues(
-                eq("pkg2"), any(), eq(List.of("recent_group")), anyLong()))
-                .thenReturn(List.of("recent_group"));
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                eq(List.of("pkg1")), any(), eq(List.of("recent_person")), anyLong()))
+                .thenReturn(Map.of("pkg1", List.of("recent_person")));
+        when(mMockCacheDao.filterUncoveredOrExpiredGroupQueryValuesForPackages(
+                eq(List.of("pkg2")), any(), eq(List.of("recent_group")), anyLong()))
+                .thenReturn(Map.of("pkg2", List.of("recent_group")));
 
         MergedDirectoryQueries targets = mCalculator.calculateMissingForRecentItems(null);
 
@@ -224,6 +225,102 @@ public class PeopleMaintenanceTargetCalculatorTest {
 
         assertThrows(
                 OperationCanceledException.class, () -> mCalculator.calculateMissingForAll(signal));
+    }
+
+    @Test
+    public void calculateMissingForAll_whenPackageLacksPermission_excludesFromContactsQueries() {
+        // pkg1 has permission, pkg2 lacks permission
+        PeopleMaintenanceTargetCalculator calculator =
+                new PeopleMaintenanceTargetCalculator(
+                        mMockCallLogsReader,
+                        mMockContactsReader,
+                        mMockCacheDao,
+                        mMockDirectoryManager,
+                        "pkg1"::equals,
+                        PeopleProviderDefaults.DATABASE_READ_CHUNK_SIZE,
+                        PeopleProviderDefaults.CACHE_TTL_MS);
+
+        stubPhones("1234567890");
+        stubEmails("email@example.com");
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        eq(List.of("pkg1")),
+                        eq(Persons.Query.SELECTION_TYPE_PHONE),
+                        eq(List.of("1234567890")),
+                        anyLong()))
+                .thenReturn(Map.of("pkg1", List.of("1234567890")));
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        eq(List.of("pkg1")),
+                        eq(Persons.Query.SELECTION_TYPE_EMAIL),
+                        eq(List.of("email@example.com")),
+                        anyLong()))
+                .thenReturn(Map.of("pkg1", List.of("email@example.com")));
+
+        MergedDirectoryQueries targets = calculator.calculateMissingForAll(null);
+
+        // pkg2 should NOT receive phone or email queries
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
+                .containsExactly(
+                        personQuery("pkg1", Persons.Query.SELECTION_TYPE_PHONE, "1234567890"),
+                        personQuery(
+                                "pkg1", Persons.Query.SELECTION_TYPE_EMAIL, "email@example.com"));
+    }
+
+    @Test
+    public void calculateForDirectory_whenPackageLacksPermission_doesNotQueryContacts() {
+        // pkg2 lacks permission
+        PeopleMaintenanceTargetCalculator calculator =
+                new PeopleMaintenanceTargetCalculator(
+                        mMockCallLogsReader,
+                        mMockContactsReader,
+                        mMockCacheDao,
+                        mMockDirectoryManager,
+                        "pkg1"::equals,
+                        PeopleProviderDefaults.DATABASE_READ_CHUNK_SIZE,
+                        PeopleProviderDefaults.CACHE_TTL_MS);
+
+        stubCallLogs(new LookupItem(LookupType.PERSON, "person_key_2", "pkg2"));
+        stubPhones("1234567890");
+        stubEmails("email@example.com");
+
+        MergedDirectoryQueries targets = calculator.calculateForDirectory("pkg2", null);
+
+        // pkg2 still receives its own VoIP call log lookup key, but NO phone or email queries
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
+                .containsExactly(
+                        personQuery(
+                                "pkg2", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "person_key_2"));
+    }
+
+    @Test
+    public void calculateMissingForAll_whenNoPackageHasPermission_doesNotQueryContacts() {
+        // Neither pkg1 nor pkg2 has permission
+        PeopleMaintenanceTargetCalculator calculator =
+                new PeopleMaintenanceTargetCalculator(
+                        mMockCallLogsReader,
+                        mMockContactsReader,
+                        mMockCacheDao,
+                        mMockDirectoryManager,
+                        pkg -> false,
+                        PeopleProviderDefaults.DATABASE_READ_CHUNK_SIZE,
+                        PeopleProviderDefaults.CACHE_TTL_MS);
+
+        stubCallLogs(new LookupItem(LookupType.PERSON, "person_key_1", "pkg1"));
+        stubPhones("1234567890");
+        stubEmails("email@example.com");
+        when(mMockCacheDao.filterUncoveredOrExpiredPersonQueryValuesForPackages(
+                        eq(List.of("pkg1")),
+                        eq(Persons.Query.SELECTION_TYPE_LOOKUP_KEY),
+                        eq(List.of("person_key_1")),
+                        anyLong()))
+                .thenReturn(Map.of("pkg1", List.of("person_key_1")));
+
+        MergedDirectoryQueries targets = calculator.calculateMissingForAll(null);
+
+        // Only call logs are queried, no contacts
+        assertThat(targets.getChunkedQueries(Integer.MAX_VALUE))
+                .containsExactly(
+                        personQuery(
+                                "pkg1", Persons.Query.SELECTION_TYPE_LOOKUP_KEY, "person_key_1"));
     }
 
     private void stubCallLogs(LookupItem... items) {
