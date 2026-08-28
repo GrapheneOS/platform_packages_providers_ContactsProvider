@@ -15,6 +15,7 @@
  */
 package com.android.providers.contacts.people.maintenance;
 
+import android.Manifest;
 import android.annotation.NonNull;
 import android.content.Context;
 
@@ -27,19 +28,16 @@ import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
 import com.android.providers.contacts.people.prefetch.CallLogsReader;
 import com.android.providers.contacts.people.prefetch.ContactsReader;
+import com.android.providers.contacts.util.ManageContactsPermissionHelper;
 
 import java.util.concurrent.ExecutorService;
 
-/**
- * Factory to initialize the people maintenance package components.
- */
+/** Factory to initialize the people maintenance package components. */
 public final class PeopleMaintenanceFactory {
 
     private PeopleMaintenanceFactory() {}
 
-    /**
-     * Creates and configures the people maintenance orchestration graph.
-     */
+    /** Creates and configures the people maintenance orchestration graph. */
     @NonNull
     public static PeopleMaintenanceOrchestrator create(
             @NonNull Context context,
@@ -62,6 +60,10 @@ public final class PeopleMaintenanceFactory {
                         contactsReader,
                         cacheDao,
                         directoryManager,
+                        pkg ->
+                                ManageContactsPermissionHelper
+                                        .hasPackagePermissionWithManageContactsFallback(
+                                                context, Manifest.permission.READ_CONTACTS, pkg),
                         readerChunkSize,
                         cacheTtlMs);
         PeopleMaintenancePolicy policy = new PeopleMaintenancePolicy(refreshCooldownMs);
