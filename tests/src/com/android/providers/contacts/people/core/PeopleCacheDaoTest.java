@@ -102,6 +102,43 @@ public class PeopleCacheDaoTest {
     }
 
     @Test
+    public void cachePersonsQueryResult_unqueriedSelectionPairs_droppedFromMappingAndNotCached() {
+        // Queried param is value1, but person has unqueried selection value unqueried_value
+        List<PeopleModels.Person> persons =
+                List.of(
+                        new PeopleModels.Person(
+                                "lookup1",
+                                "photo1",
+                                "Name 1",
+                                1,
+                                true,
+                                "unqueried_value",
+                                Persons.Query.SELECTION_TYPE_PHONE,
+                                PKG,
+                                AUTHORITY));
+
+        List<QueryParam> queriedParams =
+                List.of(new QueryParam(Persons.Query.SELECTION_TYPE_PHONE, List.of("value1")));
+
+        mCacheDao.cachePersonsQueryResult(PKG, persons, queriedParams);
+
+        // Querying for value1 should return a cache hit with empty results
+        // (since unqueried_value was dropped)
+        Optional<List<PeopleModels.Person>> cachedQueried =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, queriedParams);
+        assertThat(cachedQueried.isPresent()).isTrue();
+        assertThat(cachedQueried.get()).isEmpty();
+        // Querying for unqueried_value should result in a cache miss (Optional.empty)
+        List<QueryParam> unqueriedParams =
+                List.of(
+                        new QueryParam(
+                                Persons.Query.SELECTION_TYPE_PHONE, List.of("unqueried_value")));
+        Optional<List<PeopleModels.Person>> cachedUnqueried =
+                mCacheDao.getPersonsFromCache(PKG, AUTHORITY, unqueriedParams);
+        assertThat(cachedUnqueried.isPresent()).isFalse();
+    }
+
+    @Test
     public void cachePersonsQueryResult_emptyList_getPersonsFromCache_returnsEmptyList() {
         // Cache empty result for a query
         List<PeopleModels.Person> persons = List.of();
