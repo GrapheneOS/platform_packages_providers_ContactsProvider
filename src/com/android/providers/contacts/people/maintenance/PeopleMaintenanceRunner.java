@@ -18,13 +18,19 @@ package com.android.providers.contacts.people.maintenance;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.os.CancellationSignal;
+import android.provider.PeopleContract;
 import android.util.Log;
 
 import com.android.providers.contacts.people.core.DirectoryQuery;
 import com.android.providers.contacts.people.core.MergedDirectoryQueries;
+import com.android.providers.contacts.people.core.PeopleProviderUriType;
+import com.android.providers.contacts.people.core.QueryParam;
 import com.android.providers.contacts.people.core.SinglePeopleDirectoryQuerier;
 import com.android.providers.contacts.people.directory.PeopleDirectoryManager;
 import com.android.providers.contacts.people.notification.NotificationDependencyManager;
+
+import java.util.List;
+import java.util.Set;
 
 /** Executes the actual maintenance tasks on the calling thread. */
 public class PeopleMaintenanceRunner {
@@ -90,6 +96,9 @@ public class PeopleMaintenanceRunner {
             try {
                 mQuerier.queryForRefresh(query, signal);
                 String authority = mQuerier.resolveAuthority(query.getPackageName());
+                if (query.uriType() == PeopleProviderUriType.GROUP) {
+                    syncGroupMembers(query, authority, signal);
+                }
                 if (authority != null) {
                     mNotificationDependencyManager.notifyDependents(
                             query.buildDirectoryUri(authority), query.queryParams());
@@ -101,6 +110,37 @@ public class PeopleMaintenanceRunner {
                                 + query.getPackageName(),
                         e);
             }
+        }
+    }
+
+    private void syncGroupMembers(
+            @NonNull DirectoryQuery groupQuery,
+            @Nullable String authority,
+            @Nullable CancellationSignal signal) {
+        if (signal != null && signal.isCanceled()) {
+            return;
+        }
+        List<String> groupLookupKeys =
+                groupQuery.queryParams().stream()
+                        .map(QueryParam::values)
+                        .flatMap(Set::stream)
+                        .toList();
+        if (groupLookupKeys.isEmpty()) {
+            return;
+        }
+        DirectoryQuery memberQuery =
+                DirectoryQuery.of(
+                        groupQuery.getPackageName(),
+                        PeopleProviderUriType.PERSON,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Persons.Query
+                                                .SELECTION_TYPE_GROUP_LOOKUP_KEY,
+                                        groupLookupKeys)));
+        mQuerier.queryForRefresh(memberQuery, signal);
+        if (authority != null) {
+            mNotificationDependencyManager.notifyDependents(
+                    memberQuery.buildDirectoryUri(authority), memberQuery.queryParams());
         }
     }
 }

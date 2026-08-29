@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.provider.PeopleContract;
 
 import androidx.test.filters.SmallTest;
 import androidx.test.runner.AndroidJUnit4;
@@ -144,6 +145,83 @@ public class PeopleMaintenanceRunnerTest {
         mRunner.executeTargetedSync(targets, signal);
 
         verify(mQuerier, times(1)).queryForRefresh(any(), eq(signal));
+    }
+
+    @Test
+    public void executeTargetedSync_groupQuery_syncsGroupAndGroupMembers() {
+        String pkg = "com.example.app";
+        when(mQuerier.resolveAuthority(pkg)).thenReturn("auth");
+        DirectoryQuery groupQuery =
+                DirectoryQuery.of(
+                        pkg,
+                        PeopleProviderUriType.GROUP,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                        "group_key_1",
+                                        "group_key_2")));
+        MergedDirectoryQueries targets = mergedQueriesOf(groupQuery);
+
+        mRunner.executeTargetedSync(targets, mCancellationSignal);
+
+        // Verify group query was refreshed and dependents notified
+        verify(mQuerier).queryForRefresh(eq(groupQuery), eq(mCancellationSignal));
+        verify(mMockNotificationDependencyManager)
+                .notifyDependents(
+                        eq(Uri.parse("content://auth/groups")), eq(groupQuery.queryParams()));
+        // Verify member query was constructed and refreshed, and dependents notified
+        DirectoryQuery expectedMemberQuery =
+                DirectoryQuery.of(
+                        pkg,
+                        PeopleProviderUriType.PERSON,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Persons.Query
+                                                .SELECTION_TYPE_GROUP_LOOKUP_KEY,
+                                        List.of("group_key_1", "group_key_2"))));
+        verify(mQuerier).queryForRefresh(eq(expectedMemberQuery), eq(mCancellationSignal));
+        verify(mMockNotificationDependencyManager)
+                .notifyDependents(
+                        eq(Uri.parse("content://auth/persons")),
+                        eq(expectedMemberQuery.queryParams()));
+    }
+
+    @Test
+    public void executeTargetedSync_groupQuery_cancellationBeforeMemberSync_skipsMemberSync() {
+        String pkg = "com.example.app";
+        when(mQuerier.resolveAuthority(pkg)).thenReturn("auth");
+        DirectoryQuery groupQuery =
+                DirectoryQuery.of(
+                        pkg,
+                        PeopleProviderUriType.GROUP,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Groups.Query.SELECTION_TYPE_LOOKUP_KEY,
+                                        "group_key_1")));
+        MergedDirectoryQueries targets = mergedQueriesOf(groupQuery);
+        CancellationSignal signal = new CancellationSignal();
+        doAnswer(
+                        invocation -> {
+                            signal.cancel();
+                            return null;
+                        })
+                .when(mQuerier)
+                .queryForRefresh(eq(groupQuery), eq(signal));
+
+        mRunner.executeTargetedSync(targets, signal);
+
+        verify(mQuerier, times(1)).queryForRefresh(eq(groupQuery), eq(signal));
+        // Verify member query was NOT called because signal was canceled
+        DirectoryQuery expectedMemberQuery =
+                DirectoryQuery.of(
+                        pkg,
+                        PeopleProviderUriType.PERSON,
+                        List.of(
+                                QueryParam.of(
+                                        PeopleContract.Persons.Query
+                                                .SELECTION_TYPE_GROUP_LOOKUP_KEY,
+                                        List.of("group_key_1"))));
+        verify(mQuerier, times(0)).queryForRefresh(eq(expectedMemberQuery), any());
     }
 
     private static MergedDirectoryQueries mergedQueriesOf(DirectoryQuery... queries) {
