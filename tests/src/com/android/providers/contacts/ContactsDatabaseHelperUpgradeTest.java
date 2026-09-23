@@ -354,6 +354,7 @@ public class ContactsDatabaseHelperUpgradeTest extends BaseDatabaseHelperUpgrade
                 new TableColumn(ContactsColumns.LAST_STATUS_UPDATE_ID, INTEGER, false, null),
                 new TableColumn(Contacts.CONTACT_LAST_UPDATED_TIMESTAMP, INTEGER, false, null),
                 new TableColumn(Contacts.COLOR, TEXT, false, null),
+                new TableColumn(Contacts.COLOR_FLAGS, INTEGER, false, null),
             };
 
     private static final TableColumn[] DELETED_CONTACTS_COLUMNS = new TableColumn[] {
@@ -413,6 +414,7 @@ public class ContactsDatabaseHelperUpgradeTest extends BaseDatabaseHelperUpgrade
                 new TableColumn(RawContacts.SYNC3, TEXT, false, null),
                 new TableColumn(RawContacts.SYNC4, TEXT, false, null),
                 new TableColumn(RawContacts.COLOR, TEXT, false, null),
+                new TableColumn(RawContacts.COLOR_FLAGS, INTEGER, false, null),
             };
 
     private static final TableColumn[] STREAM_ITEMS_COLUMNS = new TableColumn[] {

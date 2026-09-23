@@ -712,6 +712,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 .add(Contacts.LR_TIMES_CONTACTED, "0")
                 .add(Contacts.HAS_PHONE_NUMBER)
                 .add(Contacts.CONTACT_LAST_UPDATED_TIMESTAMP);
+        if (android.app.Flags.messagingLights()) {
+            builder.add(Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             builder.add(Contacts.COLOR);
         }
@@ -930,6 +933,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 .add(RawContacts.METADATA_DIRTY)
                 .addAll(sRawContactColumns)
                 .addAll(sRawContactSyncColumns);
+        if (android.app.Flags.messagingLights()) {
+            builder.add(RawContacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             builder.add(RawContacts.COLOR);
         }
@@ -949,6 +955,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 .addAll(sRawContactColumns)
                 .addAll(sRawContactSyncColumns)
                 .addAll(sDataColumns);
+        if (android.app.Flags.messagingLights()) {
+            builder.add(RawContacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             builder.add(RawContacts.COLOR);
         }
@@ -1096,6 +1105,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 .add(PhoneLookup.NORMALIZED_NUMBER, Phone.NORMALIZED_NUMBER)
                 .add(Data.PREFERRED_PHONE_ACCOUNT_COMPONENT_NAME)
                 .add(Data.PREFERRED_PHONE_ACCOUNT_ID);
+        if (android.app.Flags.messagingLights()) {
+            builder.add(PhoneLookup.COLOR_FLAGS, "contacts_view." + Contacts.COLOR_FLAGS);
+        }
         if (android.app.Flags.enableIncomingCallLightColors()) {
             builder.add(PhoneLookup.COLOR, "contacts_view." + Contacts.COLOR);
         }
@@ -3858,6 +3870,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
         final ContentValues values = new ContentValues(inputValues);
         values.putNull(RawContacts.CONTACT_ID);
 
+        if (!android.app.Flags.messagingLights()) {
+            values.remove(RawContacts.COLOR_FLAGS);
+        }
+
         // Validate and insert contact color.
         if (!android.app.Flags.enableIncomingCallLightColors()) {
             values.remove(RawContacts.COLOR);
@@ -5639,6 +5655,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
         values = fixUpUsageColumnsForEdit(values);
 
+        if (!android.app.Flags.messagingLights()) {
+            values.remove(RawContacts.COLOR_FLAGS);
+        }
+
         if (!android.app.Flags.enableIncomingCallLightColors()) {
             values.remove(RawContacts.COLOR);
         } else if (values.containsKey(RawContacts.COLOR)) {
@@ -5772,6 +5792,10 @@ public class ContactsProvider2 extends AbstractContactsProvider
             if (values.containsKey(RawContacts.COLOR)
                     && values.getAsString(RawContacts.COLOR) != null) {
                 aggregator.updateContactColor(rawContactId);
+            }
+            if (values.containsKey(RawContacts.COLOR_FLAGS)
+                    && values.getAsString(RawContacts.COLOR_FLAGS) != null) {
+                aggregator.updateContactColorFlags(rawContactId);
             }
             if (flagExists(values, RawContacts.SEND_TO_VOICEMAIL)) {
                 aggregator.updateSendToVoicemail(rawContactId);
@@ -5925,6 +5949,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         ContactsDatabaseHelper.copyStringValue(
                 values, RawContacts.COLOR,
                 inputValues, Contacts.COLOR);
+        ContactsDatabaseHelper.copyLongValue(
+                values, RawContacts.COLOR_FLAGS,
+                inputValues, Contacts.COLOR_FLAGS);
 
         if (values.size() == 0) {
             return 0;  // Nothing to update, bail out.
@@ -5984,6 +6011,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
         ContactsDatabaseHelper.copyStringValue(
                 values, RawContacts.COLOR,
                 inputValues, Contacts.COLOR);
+        ContactsDatabaseHelper.copyLongValue(
+                values, RawContacts.COLOR_FLAGS,
+                inputValues, Contacts.COLOR_FLAGS);
 
         values.put(Contacts.CONTACT_LAST_UPDATED_TIMESTAMP,
                 Clock.getInstance().currentTimeMillis());
