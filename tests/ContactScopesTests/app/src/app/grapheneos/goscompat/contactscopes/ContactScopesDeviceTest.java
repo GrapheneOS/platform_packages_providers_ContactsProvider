@@ -2,12 +2,16 @@ package app.grapheneos.goscompat.contactscopes;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import static org.junit.Assert.assertThrows;
+
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.BaseColumns;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
+import android.provider.ContactsContract.Contacts;
 import android.provider.ContactsContract.Data;
 import android.provider.ContactsContract.RawContacts;
 
@@ -94,6 +98,25 @@ public final class ContactScopesDeviceTest {
                     .isEqualTo(TestContactData.SCOPED_NUMBER);
             assertThat(cursor.isNull(cursor.getColumnIndexOrThrow(RawContacts.ACCOUNT_TYPE)))
                     .isTrue();
+        }
+    }
+
+    @Test
+    public void selectionCannotEscapeScope() {
+        for (Uri uri : new Uri[] {Contacts.CONTENT_URI, Phone.CONTENT_URI, Data.CONTENT_URI}) {
+            String[] projection = {
+                uri.equals(Contacts.CONTENT_URI) ? BaseColumns._ID : Data.CONTACT_ID
+            };
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> mResolver.query(uri, projection, "1) OR (1", null, null));
+            try (Cursor cursor = mResolver.query(uri, projection, "0 OR 1", null, null)) {
+                assertThat(cursor).isNotNull();
+                assertThat(cursor.getCount()).isGreaterThan(0);
+                while (cursor.moveToNext()) {
+                    assertThat(cursor.getLong(0)).isEqualTo(mScopedContactId);
+                }
+            }
         }
     }
 }

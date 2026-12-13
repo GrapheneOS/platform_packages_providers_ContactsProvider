@@ -63,6 +63,13 @@ public final class ContactScopesHostTest extends BaseHostJUnit4Test {
     }
 
     @Test
+    @Parameters(method = "targetPackages")
+    @TestCaseName("{method}[{index}]")
+    public void selectionCannotEscapeScope(String packageName) throws Exception {
+        runDeviceTest(packageName, "selectionCannotEscapeScope");
+    }
+
+    @Test
     public void accountTypeProjectionReturnsOnlyScopedContactForSdk36() throws Exception {
         runDeviceTest(SDK_36_TEST_PACKAGE, "accountTypeProjectionReturnsOnlyScopedContact");
     }

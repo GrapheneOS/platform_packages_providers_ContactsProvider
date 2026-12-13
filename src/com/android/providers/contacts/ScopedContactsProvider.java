@@ -8,6 +8,7 @@ import android.content.pm.GosPackageState;
 import android.content.pm.GosPackageStateFlag;
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.database.sqlite.SQLiteTokenizer;
 import android.ext.cscopes.ContactScopesApi;
 import android.ext.cscopes.ContactScopesStorage;
 import android.net.Uri;
@@ -166,6 +167,7 @@ public class ScopedContactsProvider extends RedirectedContentProvider {
         sel.append(')');
         if (origSelection != null) {
             sel.append(" AND (");
+            final int callerSelectionStart = sel.length();
             String accountFragment = ContactsContract.RawContacts.ACCOUNT_NAME + " is null";
             String origSelectionLower = origSelection.toLowerCase();
             int idx = origSelectionLower.indexOf(accountFragment);
@@ -180,6 +182,10 @@ public class ScopedContactsProvider extends RedirectedContentProvider {
             } else {
                 sel.append(origSelection);
             }
+            // The caller selection must not be able to close the parentheses around it, otherwise
+            // it could escape the scope restriction, e.g. with "1) OR (1"
+            SQLiteTokenizer.tokenize(sel.substring(callerSelectionStart),
+                    SQLiteTokenizer.OPTION_CHECK_BRACKETS, null);
             sel.append(')');
         }
 
