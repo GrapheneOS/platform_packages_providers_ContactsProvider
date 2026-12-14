@@ -48,6 +48,19 @@ public class LocaleSet {
         return new LocaleSet(new LocaleList(locales), locales[0]);
     }
 
+    /**
+     * Returns the given locales and primary locale instead of the default ones. Used by
+     * {@link ClientContactsProvider2}, whose default locales are the locales of an app.
+     *
+     * @param primaryLocale default locale of the process that the locales are the default locales
+     *        of, which isn't the first one of them if the system chose another one of them, see
+     *        {@link LocaleList#getDefault}
+     */
+    public static LocaleSet newForLocales(@NonNull LocaleList locales,
+            @NonNull Locale primaryLocale) {
+        return new LocaleSet(locales, primaryLocale);
+    }
+
     @VisibleForTesting
     static boolean isLanguageChinese(@Nullable Locale locale) {
         return locale != null && "zh".equals(locale.getLanguage());

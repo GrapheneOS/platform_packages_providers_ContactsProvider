@@ -36,11 +36,23 @@ public class NameNormalizer {
     private static RuleBasedCollator sCachedCompressingCollator;
     private static RuleBasedCollator sCachedComplexityCollator;
 
+    // see setLocale()
+    private static volatile Locale sLocale;
+
+    /**
+     * Sets the locale of the collators, which is the default locale if it's null. Used by
+     * {@link ClientContactsProvider2}, whose default locale is the locale of an app, and whose data
+     * was normalized for the default locale of ContactsProvider.
+     */
+    static void setLocale(Locale locale) {
+        sLocale = locale;
+    }
+
     /**
      * Ensure that the cached collators are for the current locale.
      */
     private static void ensureCollators() {
-        final Locale locale = Locale.getDefault();
+        final Locale locale = sLocale != null ? sLocale : Locale.getDefault();
         if (locale.equals(sCollatorLocale)) {
             return;
         }

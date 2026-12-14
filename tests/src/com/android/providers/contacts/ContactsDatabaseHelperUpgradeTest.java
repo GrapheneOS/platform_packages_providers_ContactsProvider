@@ -72,7 +72,7 @@ import com.android.providers.contacts.util.PropertyUtils;
 @LargeTest
 public class ContactsDatabaseHelperUpgradeTest extends BaseDatabaseHelperUpgradeTest {
 
-    private static final String CONTACTS2_DB_1108_ASSET_NAME = "upgradeTest/contacts2_1108.sql";
+    public static final String CONTACTS2_DB_1108_ASSET_NAME = "upgradeTest/contacts2_1108.sql";
 
     /**
      * The helper instance.  Note we just use it to call the upgrade method.  The database

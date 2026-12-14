@@ -43,7 +43,10 @@ public final class UserUtils {
     }
 
     public static int getCurrentUserHandle(Context context) {
-        return getUserManager(context).getProcessUserId();
+        final UserManager um = getUserManager(context);
+        // system services aren't available to ClientContactsProvider2, which uses this method
+        // when verbose logging is enabled
+        return um != null ? um.getProcessUserId() : UserHandle.myUserId();
     }
 
     /**

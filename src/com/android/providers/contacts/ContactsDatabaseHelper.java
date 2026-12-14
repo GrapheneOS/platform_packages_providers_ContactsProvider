@@ -1242,14 +1242,23 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
     @Override
     public void onCreate(SQLiteDatabase db) {
         Log.i(TAG, "Bootstrapping database " + DATABASE_NAME + " version: " + DATABASE_VERSION);
+        createDatabase(db, false);
+    }
 
+    void createScopedContactsDatabase(SQLiteDatabase db) {
+        createDatabase(db, true);
+    }
+
+    private void createDatabase(SQLiteDatabase db, boolean isScopedContactsDatabase) {
         mSyncState.createDatabase(db);
 
         // Create the properties table first so the create time is available as soon as possible.
         // The create time is needed by BOOT_COMPLETE to send broadcasts.
         PropertyUtils.createPropertiesTable(db);
 
-        setDatabaseCreationTime(db);
+        if (!isScopedContactsDatabase) {
+            setDatabaseCreationTime(db);
+        }
 
         db.execSQL("CREATE TABLE " + Tables.ACCOUNTS + " (" +
                 AccountsColumns._ID + " INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -1650,7 +1659,9 @@ public class ContactsDatabaseHelper extends SQLiteOpenHelper {
             updateSqliteStats(db);
         }
 
-        postOnCreate();
+        if (!isScopedContactsDatabase) {
+            postOnCreate();
+        }
     }
 
     protected void postOnCreate() {

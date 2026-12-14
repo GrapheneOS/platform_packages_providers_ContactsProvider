@@ -60,7 +60,9 @@ class ContactScopesUiHelper {
                     }
                     case TYPE_NUMBER:
                     case TYPE_EMAIL: {
-                        CommonDataColumns cdc = CommonDataColumns.get(scp, id);
+                        CommonDataColumns cdc = CommonDataColumns.get(scp, id, type == TYPE_NUMBER
+                                ? ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
+                                : ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE);
                         if (cdc != null) {
                             title = getDisplayName(scp, cdc.rawContactId);
                             detailsUri = getUri(
@@ -157,15 +159,20 @@ class ContactScopesUiHelper {
             this.subType = subType;
         }
 
+        /**
+         * Returns null if the data row isn't of the given MIME type: a number or email scope
+         * doesn't select a row of another type, see ScopedContactsDatabase.scopedDataRows().
+         */
         @Nullable
-        static CommonDataColumns get(ScopedContactsProvider scp, long dataId) {
+        static CommonDataColumns get(ScopedContactsProvider scp, long dataId, String mimeType) {
             Uri uri = getUri(ContactsContract.Data.CONTENT_URI, dataId);
 
             String[] dataTableProjection = { ContactsContract.Data.RAW_CONTACT_ID,
-                ContactsContract.Data.DATA1, ContactsContract.Data.DATA2 };
+                ContactsContract.Data.DATA1, ContactsContract.Data.DATA2,
+                ContactsContract.Data.MIMETYPE };
 
             try (Cursor c = scp.provider().query(uri, dataTableProjection, null, null)) {
-                if (c != null && c.moveToFirst()) {
+                if (c != null && c.moveToFirst() && mimeType.equals(c.getString(3))) {
                     return new CommonDataColumns(c.getLong(0), c.getString(1), c.getString(2));
                 }
             }
