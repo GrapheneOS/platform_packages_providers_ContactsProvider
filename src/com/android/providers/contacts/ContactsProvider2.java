@@ -276,8 +276,8 @@ public class ContactsProvider2 extends AbstractContactsProvider
     private static final String ACCOUNT_STRING_SEPARATOR_OUTER = "\u0001";
     private static final String ACCOUNT_STRING_SEPARATOR_INNER = "\u0002";
 
-    private static final int BACKGROUND_TASK_INITIALIZE = 0;
-    private static final int BACKGROUND_TASK_OPEN_WRITE_ACCESS = 1;
+    static final int BACKGROUND_TASK_INITIALIZE = 0;
+    static final int BACKGROUND_TASK_OPEN_WRITE_ACCESS = 1;
     private static final int BACKGROUND_TASK_UPDATE_ACCOUNTS = 3;
     private static final int BACKGROUND_TASK_UPDATE_LOCALE = 4;
     private static final int BACKGROUND_TASK_UPGRADE_AGGREGATION_ALGORITHM = 5;
@@ -1579,6 +1579,21 @@ public class ContactsProvider2 extends AbstractContactsProvider
             new ThreadLocal<TransactionContext>();
     private final ThreadLocal<LogFields.Builder> mLogFieldsBuilderHolder = new ThreadLocal<>();
 
+    /**
+     * Removes the state of this instance that is kept for the current thread. Used by
+     * {@link ClientContactsProvider2}, whose instances are replaced: the state references the
+     * instance, which would keep it reachable from each thread that used it.
+     */
+    void clearThreadState() {
+        mTransactionHolder.remove();
+        mInProfileMode.remove();
+        mDbHelper.remove();
+        mAggregator.remove();
+        mPhotoStore.remove();
+        mTransactionContext.remove();
+        mLogFieldsBuilderHolder.remove();
+    }
+
     // Random number generator.
     private final SecureRandom mRandom = new SecureRandom();
 
@@ -1832,7 +1847,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
             Log.v(TAG, "onCreate user="
                     + android.os.Process.myUserHandle().getIdentifier());
         }
-        if (Build.IS_DEBUGGABLE) {
+        if (Build.IS_DEBUGGABLE && !(this instanceof ClientContactsProvider2)) {
             StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder()
                     .detectLeakedSqlLiteObjects()  // for SqlLiteCursor
                     .detectLeakedClosableObjects() // for any Cursor
@@ -1872,12 +1887,17 @@ public class ContactsProvider2 extends AbstractContactsProvider
     }
 
     private boolean initialize() {
-        StrictMode.setThreadPolicy(
-                new StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build());
+        final boolean isNonClient = !(this instanceof ClientContactsProvider2);
+        if (isNonClient) {
+            StrictMode.setThreadPolicy(
+                    new StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build());
+        }
 
         mFastScrollingIndexCache = FastScrollingIndexCache.getInstance(getContext());
         mSubscriptionManager = getContext().getSystemService(SubscriptionManager.class);
-        mAppCloningDeviceConfigHelper = AppCloningDeviceConfigHelper.getInstance(getContext());
+        if (isNonClient) {
+            mAppCloningDeviceConfigHelper = AppCloningDeviceConfigHelper.getInstance(getContext());
+        }
         mContactsHelper = getDatabaseHelper();
         mDbHelper.set(mContactsHelper);
 
@@ -1973,7 +1993,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
         Context context = getContext();
         mLegacyApiSupport =
                 new LegacyApiSupport(context, mContactsHelper, this, mGlobalSearchSupport);
-        mCurrentLocales = LocaleSet.newDefault();
+        mCurrentLocales = newDefaultLocaleSet();
         mNameSplitter = mContactsHelper.createNameSplitter(mCurrentLocales.getPrimaryLocale());
         mNameLookupBuilder = new StructuredNameLookupBuilder(mNameSplitter);
         mPostalSplitter = new PostalSplitter(mCurrentLocales.getPrimaryLocale());
@@ -1997,9 +2017,11 @@ public class ContactsProvider2 extends AbstractContactsProvider
                 createPhotoPriorityResolver(context), mNameSplitter);
         mProfileAggregator.setEnabled(ContactsProperties.aggregate_contacts().orElse(true));
         mSearchIndexManager = new SearchIndexManager(this);
-        mContactsPhotoStore = new PhotoStore(getContext().getFilesDir(), mContactsHelper);
-        mProfilePhotoStore =
-                new PhotoStore(new File(getContext().getFilesDir(), "profile"), mProfileHelper);
+        if (!(this instanceof ClientContactsProvider2)) {
+            mContactsPhotoStore = new PhotoStore(getContext().getFilesDir(), mContactsHelper);
+            mProfilePhotoStore =
+                    new PhotoStore(new File(getContext().getFilesDir(), "profile"), mProfileHelper);
+        }
 
         mDataRowHandlers = new ArrayMap<>();
         initDataRowHandlers(mDataRowHandlers, mContactsHelper, mContactAggregator,
@@ -2047,6 +2069,14 @@ public class ContactsProvider2 extends AbstractContactsProvider
     @VisibleForTesting
     PhotoPriorityResolver createPhotoPriorityResolver(Context context) {
         return new PhotoPriorityResolver(context);
+    }
+
+    /**
+     * Overridden by {@link ClientContactsProvider2}, whose default locales are the locales of an
+     * app, and whose data was built for the default locales of ContactsProvider.
+     */
+    protected LocaleSet newDefaultLocaleSet() {
+        return LocaleSet.newDefault();
     }
 
     @VisibleForTesting
@@ -2693,6 +2723,9 @@ public class ContactsProvider2 extends AbstractContactsProvider
 
     private void maybeStripAndThrowSQLiteExceptionWithJson(Exception e, String permission,
             LogFields.Builder logBuilder) {
+        if (this instanceof ClientContactsProvider2) {
+            return;
+        }
         // b/465133716: Using certain "json" tokens exposes a side channel attack by deciphering
         // the error message, so we strip the same.
         //
@@ -8588,6 +8621,12 @@ public class ContactsProvider2 extends AbstractContactsProvider
             }
             countProjectionMap.putAll(sCountProjectionMap);
             qb.setProjectionMap(countProjectionMap);
+            // With no grants a count query should still return one row with zero.
+            // Grouping to remove duplicates would drop that row.
+            if (groupBy != null && this instanceof ClientContactsProvider2 client
+                    && client.hasNoScopes) {
+                groupBy = null;
+            }
         }
         final Cursor c = qb.query(db, projection, selection, selectionArgs, groupBy, having,
                 sortOrder, limit, cancellationSignal);
@@ -8998,6 +9037,19 @@ public class ContactsProvider2 extends AbstractContactsProvider
         Cursor c = doQuery(db, lookupQb, projection, selection, args, sortOrder,
                 groupBy, null, limit, cancellationSignal);
         if (c != null && c.getCount() != 0) {
+            // COUNT(*) returns a row even if the exact key missed. Allow the scoped
+            // resolver to retry with the surviving raw contacts in that case.
+            if (this instanceof ClientContactsProvider2 && projection != null
+                    && projection.length == 1 && BaseColumns._COUNT.equals(projection[0])) {
+                c.moveToFirst();
+                boolean empty = c.getLong(0) == 0;
+                c.moveToPosition(-1);
+                if (empty && lookupKeyContainsType(new ContactLookupKey().parse(lookupKey),
+                        ContactLookupKey.LOOKUP_TYPE_RAW_CONTACT_ID)) {
+                    c.close();
+                    return null;
+                }
+            }
             return c;
         }
         MoreCloseables.closeQuietly(c);
@@ -11603,7 +11655,7 @@ public class ContactsProvider2 extends AbstractContactsProvider
                     android.Manifest.permission.READ_COMPAT_CHANGE_CONFIG,
                     android.Manifest.permission.LOG_COMPAT_CHANGE
             })
-    private boolean isDataProjectionRestricted() {
+    boolean isDataProjectionRestricted() {
         return restrictPiiDataUriColumns() && CompatChanges
                 .isChangeEnabled(ChangeIds.RESTRICT_DATA_URI_COLUMNS, Binder.getCallingUid());
     }

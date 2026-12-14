@@ -176,6 +176,8 @@ public class LogUtils {
 
     private static ContactsProviderStatsLog sLogWriter = new ContactsProviderStatsLog();
 
+    private static volatile boolean sLoggingEnabled = true;
+
     @VisibleForTesting
     public static void setContactsProviderStatsLogForTesting(ContactsProviderStatsLog logWriter) {
         sLogWriter = logWriter;
@@ -312,7 +314,19 @@ public class LogUtils {
         };
     }
 
+    /**
+     * Sets whether events are logged in this process. Logging is disabled in processes of apps
+     * that have Contact Scopes enabled, see ClientScopedContactsProvider: events of their queries
+     * would be reported by the app.
+     */
+    public static void setLoggingEnabled(boolean enabled) {
+        sLoggingEnabled = enabled;
+    }
+
     public static void log(LogFields logFields) {
+        if (!sLoggingEnabled) {
+            return;
+        }
         sLogWriter.write(
                 ContactsProviderStatsLog.CONTACTS_PROVIDER_STATUS_REPORTED,
                 logFields.getApiType(),

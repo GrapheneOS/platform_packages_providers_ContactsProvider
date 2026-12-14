@@ -1,3 +1,9 @@
+# Instantiated by ContactScopes in frameworks/base, in processes of apps that have Contact Scopes
+# enabled
+-keep class com.android.providers.contacts.ClientScopedContactsProvider {
+  public <init>();
+}
+
 -keep class com.android.providers.contacts.ContactsDatabaseHelper {
   <init>(...);
 }

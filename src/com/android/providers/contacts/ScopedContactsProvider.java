@@ -6,38 +6,101 @@ import android.content.ContentProvider;
 import android.content.IContentProvider;
 import android.content.pm.GosPackageState;
 import android.content.pm.GosPackageStateFlag;
+import android.database.ContentObserver;
 import android.database.Cursor;
-import android.database.MatrixCursor;
+import android.database.DatabaseUtils;
+import android.database.sqlite.SQLiteDatabase;
 import android.ext.cscopes.ContactScopesApi;
 import android.ext.cscopes.ContactScopesStorage;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
-import android.provider.BaseColumns;
+import android.os.IBinder;
+import android.os.IRemoteCallback;
+import android.os.LocaleList;
+import android.os.RemoteCallback;
+import android.os.RemoteException;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.RawContacts.DefaultAccount.DefaultAccountAndState;
-import android.text.TextUtils;
-import android.util.ArraySet;
-import android.util.Log;
-import android.util.LongArray;
+import android.util.SparseArray;
 
+import com.android.internal.annotations.GuardedBy;
 import com.android.internal.app.RedirectedContentProvider;
+import com.android.providers.contacts.util.UserUtils;
 
-import java.util.Arrays;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 
-import libcore.util.EmptyArray;
-
-import static android.ext.cscopes.ContactScope.TYPE_CONTACT;
-import static android.ext.cscopes.ContactScope.TYPE_EMAIL;
-import static android.ext.cscopes.ContactScope.TYPE_GROUP;
-import static android.ext.cscopes.ContactScope.TYPE_NUMBER;
-import static com.android.providers.contacts.ContactsProvider2.*;
-
+/**
+ * Provider that apps that have Contact Scopes enabled access instead of ContactsProvider2, see
+ * ContactScopes in frameworks/base.
+ * <p>
+ * Queries of these apps are handled in their own processes, by
+ * {@link ClientScopedContactsProvider}, which is loaded from this APK. This provider makes its
+ * data: a {@link ScopedContactsDatabase} for the contact scopes of the app, see
+ * {@link #METHOD_GET_SCOPED_DATABASE}. Queries that reach this provider return null.
+ */
 public class ScopedContactsProvider extends RedirectedContentProvider {
 
-    private static final String SORT_ORDER_LIMIT_DELIMITER = " LIMIT ";
+    /**
+     * Returns the data of {@link ClientScopedContactsProvider} for the calling app.
+     * <p>
+     * Argument: {@link #KEY_VERSION} of the data that the caller has, or null. Result:
+     * {@link #KEY_VERSION} of the current data, and, if it differs from the argument,
+     * {@link #KEY_SCOPED_DATABASE_CONTEXT}: a {@link ScopedDatabaseContext}.
+     * <p>
+     * Extras: {@link #KEY_CHANGE_CALLBACK}.
+     */
+    static final String METHOD_GET_SCOPED_DATABASE = "get_scoped_database";
+    static final String KEY_VERSION = "version";
+    static final String KEY_SCOPED_DATABASE_CONTEXT = "scoped_db_context";
+    /**
+     * RemoteCallback of the calling app that is called when the contacts database changes, for as
+     * long as its process exists and it has Contact Scopes enabled, optional.
+     */
+    static final String KEY_CHANGE_CALLBACK = "change_callback";
+
+
+    /** Callback of a process of an app, see {@link #KEY_CHANGE_CALLBACK}. */
+    private final class ChangeCallback implements IBinder.DeathRecipient {
+        final int mPid;
+        final String mPackageName;
+        final IRemoteCallback mCallback;
+
+        ChangeCallback(int pid, String packageName, IRemoteCallback callback) {
+            mPid = pid;
+            mPackageName = packageName;
+            mCallback = callback;
+        }
+
+        @Override
+        public void binderDied() {
+            synchronized (mChangeCallbacks) {
+                if (mChangeCallbacks.get(mPid) == this) {
+                    mChangeCallbacks.remove(mPid);
+                }
+            }
+        }
+    }
+
+    // By the PID of the process of the app: a process can register one callback
+    @GuardedBy("mChangeCallbacks")
+    private final SparseArray<ChangeCallback> mChangeCallbacks = new SparseArray<>();
+
+    // distinguishes data versions of different instances, which have independent data_version
+    // values
+    private final String mInstanceId = UUID.randomUUID().toString();
+
+    private final Object mDataVersionLock = new Object();
+
+    // Never closed: data_version values are comparable only within the same connection
+    @GuardedBy("mDataVersionLock")
+    private SQLiteDatabase mDataVersionDb;
 
     @Override
     public boolean onCreate() {
@@ -45,7 +108,66 @@ public class ScopedContactsProvider extends RedirectedContentProvider {
         authorityOverride = ContactsContract.AUTHORITY;
 
         super.onCreate();
+
+        // Apps that have Contact Scopes enabled can't register content observers for the contacts
+        // authority, see ContactScopes in frameworks/base. Changes of the contacts database are
+        // announced to the callbacks that they pass to METHOD_GET_SCOPED_DATABASE instead. This
+        // reveals only that the contacts database changed, as did content observers of cursors
+        // that were returned by this provider before queries were moved to the processes of the
+        // apps. Changes aren't announced through the authority of this provider: apps that
+        // don't have Contact Scopes enabled are able to register content observers for it.
+        requireContext().getContentResolver().registerContentObserver(
+                ContactsContract.AUTHORITY_URI, true, new ContentObserver(null) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        notifyChangeCallbacks();
+                    }
+                });
         return true;
+    }
+
+    private void registerChangeCallback(IRemoteCallback callback, String packageName) {
+        final int pid = Binder.getCallingPid();
+        synchronized (mChangeCallbacks) {
+            final ChangeCallback registered = mChangeCallbacks.get(pid);
+            if (registered != null) {
+                if (registered.mCallback.asBinder().equals(callback.asBinder())) {
+                    return;
+                }
+                registered.mCallback.asBinder().unlinkToDeath(registered, 0);
+                mChangeCallbacks.remove(pid);
+            }
+            final var changeCallback = new ChangeCallback(pid, packageName, callback);
+            try {
+                callback.asBinder().linkToDeath(changeCallback, 0);
+            } catch (RemoteException e) {
+                // the process of the app died
+                return;
+            }
+            mChangeCallbacks.put(pid, changeCallback);
+        }
+    }
+
+    private void notifyChangeCallbacks() {
+        final ChangeCallback[] callbacks;
+        synchronized (mChangeCallbacks) {
+            callbacks = new ChangeCallback[mChangeCallbacks.size()];
+            for (int i = 0; i < callbacks.length; ++i) {
+                callbacks[i] = mChangeCallbacks.valueAt(i);
+            }
+        }
+        for (ChangeCallback callback : callbacks) {
+            // Contact Scopes might have been disabled since the callback was registered
+            if (!GosPackageState.get(callback.mPackageName, requireContext().getUser())
+                    .hasFlag(GosPackageStateFlag.CONTACT_SCOPES_ENABLED)) {
+                continue;
+            }
+            try {
+                callback.mCallback.sendResult(null);
+            } catch (RemoteException e) {
+                // the process of the app died, the callback is removed by binderDied()
+            }
+        }
     }
 
     private volatile ContactsProvider2 cachedProvider;
@@ -81,374 +203,102 @@ public class ScopedContactsProvider extends RedirectedContentProvider {
     @Override
     public Cursor queryInner(Uri uri, @Nullable String[] projection, @Nullable String selection,
                              @Nullable String[] selectionArgs, @Nullable String sortOrder) {
-        GosPackageState callerPackageState = getCallerGosPackageState();
-        checkAccess(callerPackageState);
+        checkAccess(getCallerGosPackageState());
+        // Queries are handled by ClientScopedContactsProvider, in the process of the app. Running
+        // them here would give their projection, selection and sort order, which are supplied by
+        // the app, access to all data of the contacts database. They reach this provider if
+        // they aren't passed to ClientScopedContactsProvider, e.g. queries of the contacts of
+        // another user, see ContactScopes.maybeGetClientProvider() in frameworks/base: an empty
+        // result would look like there are no contacts.
+        return null;
+    }
 
-        if (ContactScopesStorage.isEmpty(callerPackageState)) {
-            if (projection != null && projection.length == 1 && BaseColumns._COUNT.equals(projection[0])) {
-                var res = new MatrixCursor(projection, 1);
-                res.addRow(new Object[] { Integer.valueOf(0) });
+    private Bundle getScopedDatabase(@Nullable String callerVersion, @Nullable Bundle extras) {
+        final GosPackageState ps = getCallerGosPackageState();
+        checkAccess(ps);
+        final RemoteCallback changeCallback = extras == null ? null
+                : extras.getParcelable(KEY_CHANGE_CALLBACK, RemoteCallback.class);
+        if (changeCallback != null) {
+            registerChangeCallback(changeCallback.getInterface(), getCallingPackage());
+        }
+        final ContactsProvider2 cp2 = provider();
+        // depends on the target SDK of the app, which is determined from the calling identity
+        final boolean restrictDataColumns = cp2.isDataProjectionRestricted();
+
+        final long token = Binder.clearCallingIdentity();
+        try {
+            final ContactsDatabaseHelper dbHelper = cp2.getDatabaseHelper();
+            // contacts of the parent profile aren't covered by Contact Scopes
+            final boolean noContacts = cp2.isContactSharingEnabledForCloneProfile()
+                    && UserUtils.shouldUseParentsContacts(requireContext());
+            final String countryIso = dbHelper.getCurrentCountryIso();
+
+            LocaleList locales = LocaleList.getDefault();
+            Locale primaryLocale = Locale.getDefault();
+
+            // The data version is read before the copy is made: if the contacts database is
+            // modified while the copy is being made, the copy is replaced when it's used next time
+            // Hashed: the data version counts the changes of the contacts database, and the hash
+            // of the contact scopes could be used for finding out their IDs. The instance ID
+            // isn't known to apps.
+            final String version = sha256(String.join(",", mInstanceId,
+                    Long.toString(getDataVersion(dbHelper)), sha256(ps.contactScopes),
+                    Boolean.toString(noContacts), String.valueOf(countryIso),
+                    Boolean.toString(restrictDataColumns), locales.toLanguageTags(), primaryLocale.toLanguageTag())
+                    .getBytes(StandardCharsets.UTF_8));
+
+            final var res = new Bundle();
+            res.putString(KEY_VERSION, version);
+            if (version.equals(callerVersion)) {
                 return res;
             }
-            return ContactsProvider2.createEmptyCursor(uri, projection, false);
-        }
 
-        ContactScopesStorage css = ContactScopesStorage.deserialize(callerPackageState);
-
-        try (Cursor c = queryFiltered(css, uri, projection, selection, selectionArgs, sortOrder)) {
-            // create a new cursor to prevent direct connection between the caller and contacts
-            // provider, and to remove cursor extras and other extraneous data
-            return cursorToMatrixCursor(c);
-        }
-    }
-
-    @Nullable
-    Cursor queryFiltered(ContactScopesStorage css, Uri uri, @Nullable String[] projection, @Nullable String origSelection,
-                               @Nullable String[] selectionArgs, @Nullable String sortOrder) {
-        StringBuilder sel = new StringBuilder(TextUtils.length(origSelection) + 200);
-        sel.append('(');
-        // see ContactsProvider2.queryLocal()
-        switch (ContactsProvider2.sUriMatcher.match(uri)) {
-            // setTablesAndProjectionMapForContacts()
-            case CONTACTS:
-            case CONTACTS_ID:
-            case CONTACTS_LOOKUP:
-            case CONTACTS_LOOKUP_ID:
-            case CONTACTS_FILTER:
-                getContactsViewSelection(css, sel);
-                break;
-
-            // setTablesAndProjectionMapForData()
-            case CONTACTS_LOOKUP_DATA:
-            case CONTACTS_LOOKUP_ID_DATA:
-            case CONTACTS_LOOKUP_PHOTO:
-            case CONTACTS_LOOKUP_ID_PHOTO:
-            case CONTACTS_ID_DATA:
-            case PHONES:
-            case PHONES_ID:
-            case CALLABLES:
-            case CALLABLES_ID:
-            case PHONES_FILTER:
-            case CALLABLES_FILTER:
-            case EMAILS:
-            case EMAILS_ID:
-            case EMAILS_LOOKUP:
-            case EMAILS_FILTER:
-            case CONTACTABLES:
-            case CONTACTABLES_FILTER:
-            case POSTALS:
-            case POSTALS_ID:
-            case RAW_CONTACTS_ID_DATA:
-            case DATA:
-            case DATA_ID:
-                getDataViewSelection(css, sel);
-                break;
-
-            // setTablesAndProjectionMapForEntities()
-            case CONTACTS_ID_ENTITIES:
-            case CONTACTS_LOOKUP_ENTITIES:
-            case CONTACTS_LOOKUP_ID_ENTITIES:
-            // setTablesAndProjectionMapForRawEntities()
-            case RAW_CONTACT_ENTITIES:
-            case RAW_CONTACT_ID_ENTITY:
-                getEntitiesViewSelection(css, sel);
-                break;
-
-            // setTablesAndProjectionMapForRawContacts()
-            case RAW_CONTACTS:
-            case RAW_CONTACTS_ID:
-                getRawContactsViewSelection(css, sel);
-                break;
-
-            default:
-                return ContactsProvider2.createEmptyCursor(uri, projection, false);
-        }
-        sel.append(')');
-        if (origSelection != null) {
-            sel.append(" AND (");
-            String accountFragment = ContactsContract.RawContacts.ACCOUNT_NAME + " is null";
-            String origSelectionLower = origSelection.toLowerCase();
-            int idx = origSelectionLower.indexOf(accountFragment);
-            if (idx >= 0) {
-                // Since account names are hidden, callers might filter on null account name, which
-                // denotes the local contacts storage. Negate this filter to match contacts from any
-                // account.
-                int insertionIdx = idx + accountFragment.length();
-                sel.append(origSelection, 0, insertionIdx);
-                sel.append(" OR " + ContactsContract.RawContacts.ACCOUNT_NAME + " IS NOT NULL");
-                sel.append(origSelection, insertionIdx, origSelection.length());
-            } else {
-                sel.append(origSelection);
+            ContactScopesStorage css = noContacts ? ContactScopesStorage.createEmpty()
+                    : ContactScopesStorage.deserialize(ps);
+            var sdc = new ScopedDatabaseContext();
+            try (SQLiteDatabase db = ScopedContactsDatabase.create(
+                    dbHelper.getReadableDatabase().getPath(),
+                    dbHelper::createScopedContactsDatabase, css)) {
+                sdc.rows = ScopedContactsDatabase.Rows.read(db);
             }
-            sel.append(')');
-        }
+            sdc.countryIso = countryIso;
+            sdc.locales = locales;
+            sdc.primaryLocale = primaryLocale;
+            sdc.restrictDataColumns = restrictDataColumns;
+            // Clone profiles can need an empty copy even when grants are configured.
+            sdc.hasNoScopes = ContactScopesStorage.isEmpty(ps);
 
-        // Some apps append LIMIT to sortOrder even though it is a separate SQL clause. Translate
-        // only a trailing non-negative decimal integer to the supported URI query parameter. The
-        // remaining sortOrder is still checked by strict SQL validation.
-        if (sortOrder != null
-                && uri.getQueryParameter(ContactsContract.LIMIT_PARAM_KEY) == null) {
-            final String normalizedSortOrder = sortOrder.toUpperCase(Locale.ROOT);
-            final int limitIndex = normalizedSortOrder.length() == sortOrder.length()
-                    ? normalizedSortOrder.lastIndexOf(SORT_ORDER_LIMIT_DELIMITER) : -1;
-            if (limitIndex > 0) {
-                int limit = -1;
-                try {
-                    limit = Integer.parseInt(sortOrder.substring(
-                            limitIndex + SORT_ORDER_LIMIT_DELIMITER.length()).trim());
-                } catch (NumberFormatException e) {
-                    // Leave limit invalid so that sortOrder remains unchanged.
-                }
-                if (limit >= 0 && !sortOrder.substring(0, limitIndex).trim().isEmpty()) {
-                    uri = uri.buildUpon()
-                            .appendQueryParameter(
-                                    ContactsContract.LIMIT_PARAM_KEY, String.valueOf(limit))
-                            .build();
-                    sortOrder = sortOrder.substring(0, limitIndex);
-                }
+            res.putParcelable(KEY_SCOPED_DATABASE_CONTEXT, sdc);
+
+            return res;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
+    /**
+     * Returns the value of {@code PRAGMA data_version} for a dedicated connection to the contacts
+     * database, which changes when another connection commits a change to the database.
+     */
+    private long getDataVersion(ContactsDatabaseHelper dbHelper) {
+        synchronized (mDataVersionLock) {
+            if (mDataVersionDb == null) {
+                mDataVersionDb = SQLiteDatabase.openDatabase(
+                        dbHelper.getReadableDatabase().getPath(), null,
+                        SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
             }
-        }
-
-        if (DEBUG) Log.w(TAG, "query selection " + sel);
-
-        return provider().query(uri, projection, sel.toString(), selectionArgs, sortOrder);
-    }
-
-    private final ArraySet<String> ALLOWED_CURSOR_EXTRAS = new ArraySet<>(new String[] {
-            ContactsContract.Contacts.EXTRA_ADDRESS_BOOK_INDEX_COUNTS,
-            ContactsContract.Contacts.EXTRA_ADDRESS_BOOK_INDEX_TITLES,
-    });
-
-    private MatrixCursor cursorToMatrixCursor(@Nullable Cursor c) {
-        if (c == null) {
-            return null;
-        }
-        final String[] columnNames = c.getColumnNames();
-        final int columnCount = columnNames.length;
-
-        boolean[] skippedColumns = new boolean[columnCount];
-        for (int i = 0; i < columnCount; ++i) {
-            switch (columnNames[i]) {
-                case ContactsContract.RawContacts.ACCOUNT_NAME:
-                case ContactsContract.RawContacts.ACCOUNT_TYPE:
-                case ContactsContract.RawContacts.ACCOUNT_TYPE_AND_DATA_SET:
-                case ContactsContract.RawContacts.SOURCE_ID:
-                case ContactsContract.RawContacts.SYNC1:
-                case ContactsContract.RawContacts.SYNC2:
-                case ContactsContract.RawContacts.SYNC3:
-                case ContactsContract.RawContacts.SYNC4:
-                case ContactsContract.Data.PHOTO_FILE_ID:
-                case ContactsContract.Data.PHOTO_ID:
-                case ContactsContract.Data.PHOTO_THUMBNAIL_URI:
-                case ContactsContract.Data.PHOTO_URI:
-                    skippedColumns[i] = true;
-            }
-        }
-
-        Object[] columns = new Object[columnCount];
-
-        var mc = new MatrixCursor(columnNames, c.getCount());
-
-        while (c.moveToNext()) {
-            Arrays.fill(columns, null);
-            for (int i = 0; i < columnCount; ++i) {
-                if (skippedColumns[i]) {
-                    continue;
-                }
-                Object v;
-                switch (c.getType(i)) {
-                    case Cursor.FIELD_TYPE_INTEGER:
-                        v = Long.valueOf(c.getLong(i));
-                        break;
-                    case Cursor.FIELD_TYPE_FLOAT:
-                        v = Double.valueOf(c.getDouble(i));
-                        break;
-                    case Cursor.FIELD_TYPE_STRING:
-                        v = c.getString(i);
-                        break;
-                    case Cursor.FIELD_TYPE_BLOB:
-                        v = c.getBlob(i);
-                        break;
-                    case Cursor.FIELD_TYPE_NULL:
-                    default:
-                        v = null;
-                }
-                columns[i] = v;
-            }
-            if (DEBUG) Log.w(TAG, "returning row " + Arrays.toString(columns));
-            mc.addRow(columns);
-        }
-
-        Uri notificationUri = c.getNotificationUri();
-        if (notificationUri != null) {
-            mc.setNotificationUri(requireContext().getContentResolver(), notificationUri);
-        }
-
-        Bundle extras = c.getExtras();
-
-        for (String k : extras.keySet()) {
-            if (!ALLOWED_CURSOR_EXTRAS.contains(k)) {
-                extras.remove(k);
-            }
-        }
-
-        mc.setExtras(extras);
-
-        return mc;
-    }
-
-    private static final int CHARS_PER_ID = 20; // up to 19 digits for signed 64-bit int, plus comma
-
-    private long[] getGroupsContactIds(ContactScopesStorage css) {
-        long[] groupIds = css.getIds(TYPE_GROUP);
-        if (groupIds.length == 0) {
-            return EmptyArray.LONG;
-        }
-
-        var sel = new StringBuilder(20 + (groupIds.length * CHARS_PER_ID));
-        sel.append(ContactsContract.Data.MIMETYPE + '=' + ContactsContract.CommonDataKinds.GroupMembership.MIMETYPE);
-        sel.append(" AND " + ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID);
-        appendSelectionList(groupIds, sel);
-
-        return queryContactIdsFromDataTable(sel.toString());
-    }
-
-    private static final int DEFAULT_IDS_ARR_LEN = 50;
-
-    private long[] getDataTableContactIds(ContactScopesStorage css) {
-        var ids = new LongArray(DEFAULT_IDS_ARR_LEN);
-        addDataTableIds(css, ids);
-
-        final int numIds = ids.size();
-
-        if (numIds == 0) {
-            return EmptyArray.LONG;
-        }
-
-        var sel = new StringBuilder(20 + (numIds * CHARS_PER_ID));
-
-        sel.append(BaseColumns._ID);
-        appendSelectionList(ids, sel);
-
-        return queryContactIdsFromDataTable(sel.toString());
-    }
-
-    private long[] queryContactIdsFromDataTable(String selection) {
-        String[] proj = { ContactsContract.Data.CONTACT_ID };
-        return queryIds(ContactsContract.Data.CONTENT_URI, proj, selection);
-    }
-
-    private long[] queryIds(Uri uri, String[] projection, String selection) {
-        try (Cursor c = provider().query(uri, projection, selection, null, null)) {
-            if (c == null) {
-                return EmptyArray.LONG;
-            }
-
-            var arr = new LongArray(c.getCount());
-            while (c.moveToNext()) {
-                arr.add(c.getLong(0));
-            }
-            return arr.toArray();
+            return DatabaseUtils.longForQuery(mDataVersionDb, "PRAGMA data_version", null);
         }
     }
 
-    private LongArray getContactIds(ContactScopesStorage css) {
-        var ids = new LongArray(0);
-        addAll(ids,
-                getGroupsContactIds(css),
-                getDataTableContactIds(css),
-                css.getIds(TYPE_CONTACT)
-        );
-        return ids;
-    }
-
-    private void getContactsViewSelection(ContactScopesStorage css, StringBuilder b) {
-        b.append(BaseColumns._ID);
-        appendSelectionList(getContactIds(css), b);
-    }
-
-    private void getRawContactsViewSelection(ContactScopesStorage css, StringBuilder b) {
-        b.append(ContactsContract.RawContacts.CONTACT_ID);
-        appendSelectionList(getContactIds(css), b);
-    }
-
-    private void getDataViewSelection(ContactScopesStorage css, StringBuilder b) {
-        getDataOrEntityViewSelection(css, VIEW_TYPE_DATA, b);
-    }
-
-    private void getEntitiesViewSelection(ContactScopesStorage css, StringBuilder b) {
-        getDataOrEntityViewSelection(css, VIEW_TYPE_ENTITY, b);
-    }
-
-    private static final int VIEW_TYPE_DATA = 0;
-    private static final int VIEW_TYPE_ENTITY = 1;
-
-    private static void addDataTableIds(ContactScopesStorage css, LongArray dst) {
-        addAll(dst, css.getIds(TYPE_NUMBER), css.getIds(TYPE_EMAIL));
-    }
-
-    private void getDataOrEntityViewSelection(ContactScopesStorage css, int type, StringBuilder b) {
-        String dataColumn;
-        String contactIdColumn;
-        String mimeTypeColumn;
-        switch (type) {
-            case VIEW_TYPE_DATA:
-                dataColumn = BaseColumns._ID;
-                contactIdColumn = ContactsContract.Data.CONTACT_ID;
-                mimeTypeColumn = ContactsContract.Data.MIMETYPE;
-                break;
-            case VIEW_TYPE_ENTITY:
-                dataColumn = ContactsContract.RawContactsEntity.DATA_ID;
-                contactIdColumn = ContactsContract.RawContactsEntity.CONTACT_ID;
-                mimeTypeColumn = ContactsContract.RawContactsEntity.MIMETYPE;
-                break;
-            default:
-                throw new IllegalArgumentException();
+    private static String sha256(@Nullable byte[] data) {
+        if (data == null) {
+            return "";
         }
-
-        var ids = new LongArray(DEFAULT_IDS_ARR_LEN);
-        addDataTableIds(css, ids);
-
-        b.append(dataColumn);
-        appendSelectionList(ids, b);
-        ids.clear();
-
-        addAll(ids, getGroupsContactIds(css), css.getIds(TYPE_CONTACT));
-
-        {
-            b.append(" OR (");
-            b.append(contactIdColumn);
-            appendSelectionList(ids, b);
-
-            b.append(" AND ");
-
-            String[] blockedMimes = {
-                    ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE,
-                    ContactsContract.CommonDataKinds.Photo.CONTENT_ITEM_TYPE,
-            };
-
-            b.append(mimeTypeColumn);
-            b.append(" NOT");
-            appendSelectionList(blockedMimes, b);
-            b.append(')');
-        }
-        {
-            b.append(" OR (");
-            b.append(contactIdColumn);
-            {
-                ids.clear();
-                ids.addAll(getDataTableContactIds(css));
-                appendSelectionList(ids, b);
-                b.append(" AND ");
-                b.append(mimeTypeColumn);
-
-                String[] allowedMimes = {
-                        ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
-                };
-                appendSelectionList(allowedMimes, b);
-            }
-
-            b.append(')');
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -456,67 +306,6 @@ public class ScopedContactsProvider extends RedirectedContentProvider {
         Uri.Builder b = base.buildUpon();
         b.appendPath(Long.toString(id));
         return b.build();
-    }
-
-    private static void appendSelectionList(LongArray longArray, StringBuilder dst) {
-        appendSelectionList(longArray.toArray(), dst);
-    }
-
-    private static void appendSelectionList(long[] ids, StringBuilder dst) {
-        // needed for detecting duplicates
-        Arrays.sort(ids);
-
-        dst.ensureCapacity(20 + (CHARS_PER_ID * ids.length));
-        dst.append(" IN (");
-
-        boolean firstIteration = true;
-        long prevId = 0;
-        for (long id : ids) {
-            if (firstIteration) {
-                firstIteration = false;
-            } else {
-                if (prevId == id) {
-                    // skip duplicates
-                    continue;
-                }
-                dst.append(',');
-            }
-            dst.append(id);
-            prevId = id;
-        }
-
-        dst.append(')');
-    }
-
-    private static void appendSelectionList(String[] arr, StringBuilder b) {
-        b.append(" IN (");
-
-        boolean firstIteration = true;
-        for (String s : arr) {
-            if (firstIteration) {
-                firstIteration = false;
-            } else {
-                b.append(',');
-            }
-            b.append('\'');
-            if (s.indexOf('\'') >= 0) {
-                throw new IllegalArgumentException(s);
-            }
-            b.append(s);
-            b.append('\'');
-        }
-        b.append(')');
-    }
-
-    private static void addAll(LongArray dst, long[]... arrs) {
-        int sumSize = 0;
-        for (long[] arr : arrs) {
-            sumSize += arr.length;
-        }
-        dst.ensureCapacity(sumSize);
-        for (long[] arr : arrs) {
-            dst.addAll(arr);
-        }
     }
 
     private void checkContactScopesUiCaller() {
@@ -552,6 +341,8 @@ public class ScopedContactsProvider extends RedirectedContentProvider {
                 return Binder.withCleanCallingIdentity(() ->
                         ContactScopesUiHelper.getGroups(this));
             }
+            case METHOD_GET_SCOPED_DATABASE:
+                return getScopedDatabase(arg, extras);
         }
 
         return superRes;
